@@ -1,6 +1,6 @@
 {
-    "expires_at": 1793585511,
-    "cached_at": "2026-11-02 02:11:46",
+    "expires_at": 1796265199,
+    "cached_at": "2026-12-03 02:31:19",
     "data": [
         {
             "nama": "nauvalia octora",
@@ -2654,7 +2654,7 @@
             "plat": "T3407QT",
             "sim": "SIM C",
             "sim_exp": "11/15/2026",
-            "sim_status": "warn",
+            "sim_status": "bad",
             "stnk_exp": "-",
             "stnk_status": "good",
             "foto_sim_a": "https://drive.google.com/open?id=1oCYAgXi7sbvLJjV38n2pu98_rB0msTfW",
@@ -3032,7 +3032,7 @@
             "plat": "T 5507 NO",
             "sim": "SIM C",
             "sim_exp": "11/18/2026",
-            "sim_status": "warn",
+            "sim_status": "bad",
             "stnk_exp": "-",
             "stnk_status": "good",
             "foto_sim_a": "https://drive.google.com/open?id=1dMBx2wGnEDNs-lJ9oa3HUV96RhYB1CAK",
@@ -3165,6 +3165,20 @@
             "foto_sim_c": "",
             "foto_stnk": "https://drive.google.com/open?id=1E9UhMAM_0nKFHdp2rgjkNnQpXV2FJ1Em",
             "updated_at": "10/22/2026 18:58:26"
+        },
+        {
+            "nama": "Ananda Resya Meisasi",
+            "jenis": "Motor",
+            "plat": "B 4518 KMC",
+            "sim": "SIM C",
+            "sim_exp": "10/16/2031",
+            "sim_status": "good",
+            "stnk_exp": "-",
+            "stnk_status": "good",
+            "foto_sim_a": "https://drive.google.com/open?id=1FjF6Oic3oj6vFn9zN3xkswA4LPtzSpVh",
+            "foto_sim_c": "",
+            "foto_stnk": "https://drive.google.com/open?id=1z_vd6I5klW6vHIJc4I5dkHba8e2mwcf4",
+            "updated_at": "11/3/2026 6:19:20"
         }
     ]
 }

@@ -14,8 +14,86 @@
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="{{ asset('css/dashboard.css') }}?v={{ filemtime(public_path('css/dashboard.css')) }}">
+    <style>
+        #nav-progress-bar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 3px;
+            width: 0%;
+            background: linear-gradient(90deg, #10b981, #06b6d4, #0088ff);
+            z-index: 9999;
+            opacity: 0;
+            pointer-events: none;
+            transition: width 0.35s ease, opacity 0.2s ease;
+        }
+        #nav-progress-bar.is-loading {
+            opacity: 1;
+            width: 78%;
+        }
+        .site-header {
+            position: sticky;
+            border-bottom: none;
+        }
+        .site-header::after {
+            content: "";
+            display: block;
+            height: 2px;
+            width: 100%;
+            background: linear-gradient(90deg, rgba(16, 185, 129, 0.55), rgba(6, 182, 212, 0.55) 50%, rgba(0, 136, 255, 0.6));
+        }
+        .desktop-nav a.is-active {
+            color: #ffffff;
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 182, 212, 0.2) 50%, rgba(0, 136, 255, 0.24));
+            box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.28);
+        }
+        .btn-sync-header {
+            margin-left: auto;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 13px;
+            border-radius: 99px;
+            border: 1px solid rgba(56, 189, 248, 0.34);
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(6, 182, 212, 0.16) 50%, rgba(0, 136, 255, 0.2));
+            color: #e6f2ff;
+            font-size: 12.5px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+            flex-shrink: 0;
+        }
+        .btn-sync-header:hover {
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.26), rgba(6, 182, 212, 0.28) 50%, rgba(0, 136, 255, 0.32));
+            color: #ffffff;
+            border-color: rgba(56, 189, 248, 0.65);
+            box-shadow: 0 2px 10px rgba(6, 182, 212, 0.18);
+        }
+        .btn-sync-header.is-syncing svg {
+            animation: hse-spin 0.9s linear infinite;
+        }
+        .btn-sync-label {
+            display: none;
+        }
+        @media (min-width: 860px) {
+            .btn-sync-header {
+                margin-left: 8px;
+            }
+            .btn-sync-label {
+                display: inline;
+            }
+        }
+        @keyframes hse-spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        @media print {
+            #nav-progress-bar, .btn-sync-header, .site-header::after { display: none !important; }
+        }
+    </style>
 </head>
 <body>
+    <div id="nav-progress-bar" aria-hidden="true"></div>
 
         <header class="site-header">
         <div class="site-header-inner">
@@ -41,6 +119,22 @@
                 <a href="{{ route('permit-entry') }}" class="{{ request()->routeIs('permit-entry') ? 'is-active' : '' }}">Permit to Entry</a>
                 <a href="{{ route('permit-work') }}" class="{{ request()->routeIs('permit-work') ? 'is-active' : '' }}">Permit to Work</a>
             </nav>
+
+            @if(isset($syncScope))
+            <button type="button" id="btn-sync-now" class="btn-sync-header" title="Sinkronkan data terbaru dari Google Spreadsheet">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="url(#prysmianSyncGrad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="prysmianSyncGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#34d399"/>
+                            <stop offset="50%" stop-color="#22d3ee"/>
+                            <stop offset="100%" stop-color="#38bdf8"/>
+                        </linearGradient>
+                    </defs>
+                    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>
+                </svg>
+                <span class="btn-sync-label">Sync</span>
+            </button>
+            @endif
         </div>
     </header>
 
@@ -161,6 +255,92 @@
         if(toggleBtn) toggleBtn.addEventListener('click', openMenu);
         if(closeBtn) closeMenuBtn = closeBtn.addEventListener('click', closeMenu);
         if(overlay) overlay.addEventListener('click', closeMenu);
+
+        // Top progress bar on page navigation
+        const progressBar = document.getElementById('nav-progress-bar');
+        document.querySelectorAll('a[href]').forEach(function(link) {
+            link.addEventListener('click', function(e) {
+                if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                const href = link.getAttribute('href') || '';
+                if (!href || href.startsWith('#') || href.startsWith('javascript:') || link.target === '_blank' || link.hasAttribute('download')) return;
+                if (progressBar) {
+                    progressBar.classList.add('is-loading');
+                }
+            });
+        });
+        window.addEventListener('pageshow', function() {
+            if (progressBar) {
+                progressBar.classList.remove('is-loading');
+            }
+        });
+
+        // Stale-While-Revalidate background sync + manual sync button
+        const syncScope = @json($syncScope ?? null);
+        const isSyncStale = @json($isSyncStale ?? false);
+        const syncUrl = @json(route('api.sync'));
+        const syncBtn = document.getElementById('btn-sync-now');
+        const toastEl = document.getElementById('toast');
+
+        function showSyncToast(htmlText, tone, clickableReload) {
+            if (!toastEl) return;
+            toastEl.innerHTML = htmlText;
+            toastEl.dataset.tone = tone || 'info';
+            toastEl.style.cursor = clickableReload ? 'pointer' : '';
+            toastEl.onclick = clickableReload ? function() { window.location.reload(); } : null;
+            toastEl.classList.add('is-visible');
+            setTimeout(function() {
+                toastEl.classList.remove('is-visible');
+                toastEl.onclick = null;
+                toastEl.style.cursor = '';
+            }, clickableReload ? 7000 : 3500);
+        }
+
+        function runSpreadsheetSync(force) {
+            if (!syncScope) return;
+            if (syncBtn) {
+                syncBtn.classList.add('is-syncing');
+                syncBtn.disabled = true;
+            }
+            const url = syncUrl + '?scope=' + encodeURIComponent(syncScope) + (force ? '&force=1' : '');
+            fetch(url, { headers: { 'Accept': 'application/json' } })
+                .then(function(res) { return res.ok ? res.json() : null; })
+                .then(function(data) {
+                    if (!data) return;
+                    if (force) {
+                        if (data.changed) {
+                            showSyncToast('Data diperbarui dari Spreadsheet, memuat ulang...', 'success', false);
+                            setTimeout(function() { window.location.reload(); }, 600);
+                        } else {
+                            showSyncToast('Data sudah paling baru (' + (data.synced_at || '') + ')', 'success', false);
+                        }
+                    } else if (data.changed) {
+                        showSyncToast('Data baru dari Spreadsheet tersedia &bull; <u>Klik untuk muat ulang</u>', 'success', true);
+                    }
+                })
+                .catch(function() {
+                    if (force) {
+                        showSyncToast('Gagal menyinkronkan dengan Google Spreadsheet.', 'error', false);
+                    }
+                })
+                .finally(function() {
+                    if (syncBtn) {
+                        syncBtn.classList.remove('is-syncing');
+                        syncBtn.disabled = false;
+                    }
+                });
+        }
+
+        if (syncBtn) {
+            syncBtn.addEventListener('click', function() {
+                runSpreadsheetSync(true);
+            });
+        }
+
+        if (syncScope && isSyncStale) {
+            setTimeout(function() {
+                runSpreadsheetSync(false);
+            }, 150);
+        }
     });
     </script>
 </body>

@@ -3,89 +3,138 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\View;
 use Illuminate\Http\UploadedFile;
 
 class HseController extends Controller
 {
+    private const CACHE_FRESH_TTL = 120;
+
     private function storageFile(): string
     {
         return storage_path('app/hse_records.json');
     }
 
-    /**
-     * Fetch data from Google Spreadsheet via public CSV export URL.
-     * Falls back to local JSON file if the fetch fails.
-     */
-    private function readRecords(): array
+    private function getSpreadsheetId(): string
     {
         $rawId = env('GOOGLE_SPREADSHEET_ID', '153-vC1sOgz3aS4O2R_MuGlTg1x3BzgGRfV_C5YsTMxk');
         $spreadsheetId = $rawId;
         if (preg_match('/spreadsheets\/d\/([a-zA-Z0-9-_]+)/', $spreadsheetId, $matches)) {
             $spreadsheetId = $matches[1];
         }
-        $spreadsheetId = trim($spreadsheetId, " \t\n\r\0\x0B\"'");
+        return trim($spreadsheetId, " \t\n\r\0\x0B\"'");
+    }
 
+    private function getRecordsSheetUrls(): array
+    {
+        $spreadsheetId = $this->getSpreadsheetId();
+        if (! $spreadsheetId) {
+            return [];
+        }
+
+        return [
+            'records_sheet1' => "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/gviz/tq?tqx=out:csv&sheet=" . urlencode('Sheet1'),
+            'records_form' => "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/gviz/tq?tqx=out:csv&sheet=" . urlencode('Form Responses 1'),
+        ];
+    }
+
+    private function parseRecordsCsvContent(string $csvData): array
+    {
+        $records = [];
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, $csvData);
+        rewind($stream);
+
+        fgetcsv($stream); // skip baris header
+        while (($row = fgetcsv($stream)) !== false) {
+            if (empty($row) || (empty($row[0]) && empty($row[1]))) continue;
+            if (strtolower(trim($row[1] ?? '')) === 'tanggal') continue;
+
+            $records[] = [
+                'timestamp' => $row[0] ?? '',
+                'tanggal' => $row[1] ?? '',
+                'panel' => $row[12] ?? '',
+                'bulan' => $row[13] ?? '',
+                'tahun' => $row[14] ?? '',
+                'watt' => $row[15] ?? '',
+                'kw' => $row[16] ?? '',
+                'kwh' => '',
+                'consumed' => '',
+                'keterangan' => $row[8] ?? '',
+
+                // Utama
+                'kw_utama' => $row[2] ?? '',
+                'kwh_utama' => $row[3] ?? '',
+                'consumed_utama' => $row[4] ?? '',
+
+                // Office
+                'kw_office' => $row[5] ?? '',
+                'kwh_office' => $row[6] ?? '',
+                'consumed_office' => $row[7] ?? '',
+
+                'jam_pencatatan' => $row[9] ?? '',
+                'picture' => $this->normalizePictureValue($row[11] ?? ($row[10] ?? '')),
+            ];
+        }
+        fclose($stream);
+
+        return $records;
+    }
+
+    private function isRecordsCacheFresh(): bool
+    {
+        $file = $this->storageFile();
+        return file_exists($file) && (time() - filemtime($file) <= self::CACHE_FRESH_TTL);
+    }
+
+    /**
+     * Fetch data from Google Spreadsheet via public CSV export URL.
+     * Supports stale-while-revalidate caching and falls back to local JSON file if fetch fails.
+     */
+    private function readRecords(bool $allowStale = false): array
+    {
+        $local = $this->readLocalRecords();
+        if (! empty($local) && ($allowStale || $this->isRecordsCacheFresh())) {
+            return $local;
+        }
+
+        $spreadsheetId = $this->getSpreadsheetId();
         if ($spreadsheetId) {
             $allRecords = [];
-            $sheetsToRead = ['Sheet1', 'Form Responses 1'];
+            $urls = $this->getRecordsSheetUrls();
 
-            // 1. Prioritas Utama: Baca langsung via Google CSV export (Cepat & Real-time)
-            foreach ($sheetsToRead as $sheetName) {
-                try {
-                    $url = "https://docs.google.com/spreadsheets/d/{$spreadsheetId}/gviz/tq?tqx=out:csv&sheet=" . urlencode($sheetName);
-                    $response = Http::timeout(20)
-                        ->withHeaders([
-                            'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                            'Accept' => 'text/csv,text/plain,*/*',
-                        ])
-                        ->withOptions(['verify' => false, 'allow_redirects' => true])
-                        ->get($url);
-                    if ($response->successful()) {
+            // 1. Prioritas Utama: Tarik kedua sheet secara paralel via Google CSV export
+            try {
+                $responses = Http::pool(function (Pool $pool) use ($urls) {
+                    $calls = [];
+                    foreach ($urls as $key => $url) {
+                        $calls[] = $pool->as($key)
+                            ->timeout(20)
+                            ->withHeaders([
+                                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                                'Accept' => 'text/csv,text/plain,*/*',
+                            ])
+                            ->withOptions(['verify' => false, 'allow_redirects' => true])
+                            ->get($url);
+                    }
+                    return $calls;
+                });
+
+                foreach ($urls as $key => $_url) {
+                    $response = $responses[$key] ?? null;
+                    if ($response instanceof Response && $response->successful()) {
                         $csvData = trim($response->body());
                         if ($csvData) {
-                            $stream = fopen('php://memory', 'r+');
-                            fwrite($stream, $csvData);
-                            rewind($stream);
-
-                            fgetcsv($stream); // skip baris header
-                            while (($row = fgetcsv($stream)) !== false) {
-                                if (empty($row) || (empty($row[0]) && empty($row[1]))) continue;
-                                if (strtolower(trim($row[1] ?? '')) === 'tanggal') continue;
-
-                                $allRecords[] = [
-                                    'timestamp' => $row[0] ?? '',
-                                    'tanggal' => $row[1] ?? '',
-                                    'panel' => $row[12] ?? '',
-                                    'bulan' => $row[13] ?? '',
-                                    'tahun' => $row[14] ?? '',
-                                    'watt' => $row[15] ?? '',
-                                    'kw' => $row[16] ?? '',
-                                    'kwh' => '',
-                                    'consumed' => '',
-                                    'keterangan' => $row[8] ?? '',
-
-                                    // Utama
-                                    'kw_utama' => $row[2] ?? '',
-                                    'kwh_utama' => $row[3] ?? '',
-                                    'consumed_utama' => $row[4] ?? '',
-
-                                    // Office
-                                    'kw_office' => $row[5] ?? '',
-                                    'kwh_office' => $row[6] ?? '',
-                                    'consumed_office' => $row[7] ?? '',
-
-                                    'jam_pencatatan' => $row[9] ?? '',
-                                    'picture' => $this->normalizePictureValue($row[11] ?? ($row[10] ?? '')),
-                                ];
-                            }
-                            fclose($stream);
+                            $allRecords = array_merge($allRecords, $this->parseRecordsCsvContent($csvData));
                         }
                     }
-                } catch (\Throwable $e) {
-                    \Illuminate\Support\Facades\Log::warning("Gagal membaca {$sheetName} via CSV: " . $e->getMessage());
                 }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Gagal membaca records via CSV pool: ' . $e->getMessage());
             }
 
             if (count($allRecords) > 0) {
@@ -94,6 +143,7 @@ class HseController extends Controller
             }
 
             // 2. Fallback: coba Sheets API jika CSV export tidak tersedia
+            $sheetsToRead = ['Sheet1', 'Form Responses 1'];
             try {
                 foreach ($sheetsToRead as $sheetName) {
                     try {
@@ -145,7 +195,7 @@ class HseController extends Controller
             }
         }
 
-        return $this->readLocalRecords();
+        return $local;
     }
 
     private function readLocalRecords(): array
@@ -256,6 +306,18 @@ class HseController extends Controller
      */
     public function beranda()
     {
+        $sources = $this->scopeSources('beranda');
+        if (request()->boolean('refresh')) {
+            $this->syncSourcesParallel($sources, false);
+        } else {
+            // Pada cold start (cache belum ada), tarik semua cache yang hilang secara paralel
+            $missing = array_values(array_filter($sources, fn ($s) => ! $this->hasCacheData($s)));
+            if (count($missing) > 1) {
+                $this->syncSourcesParallel($missing, false);
+            }
+        }
+        $this->shareSyncMeta('beranda');
+
         // 1. KWh sum for today or latest record
         $kwhToday = 0;
         $kwhCardTitle = 'Konsumsi Hari Ini';
@@ -263,7 +325,7 @@ class HseController extends Controller
         $kwhStatusClass = 'slate';
 
         try {
-            $records = $this->readRecords();
+            $records = $this->readRecords(true);
             $mappedRecords = collect($records)->map(function ($record) {
                 $rawTimestamp = trim($record['timestamp'] ?? '');
                 $rawTanggal = trim($record['tanggal'] ?? '');
@@ -372,7 +434,7 @@ class HseController extends Controller
         $forkliftReady = 0;
         $forkliftTotal = 0;
         try {
-            $allForklifts = $this->readForkliftData();
+            $allForklifts = $this->readForkliftData(true);
             $forkliftTotal = count($allForklifts);
         } catch (\Throwable $e) {
             // Ignore error
@@ -381,7 +443,7 @@ class HseController extends Controller
         // 3. Vehicles
         $vehicleTotal = 0;
         try {
-            $vehicleTotal = count($this->readVehicleData());
+            $vehicleTotal = count($this->readVehicleData(true));
         } catch (\Throwable $e) {
             // Ignore error
         }
@@ -456,7 +518,7 @@ class HseController extends Controller
         // 5. Permit To Entry Stats
         $permitTotal = 0;
         try {
-            $allPermits = $this->readPermitDataFromGoogle();
+            $allPermits = $this->readPermitDataFromGoogle(true);
             $permitTotal = count($allPermits);
         } catch (\Throwable $e) {
             // Ignore error
@@ -466,7 +528,7 @@ class HseController extends Controller
         $ptwTotal = 0;
         $ptwActive = 0;
         try {
-            $allPtw = $this->readPermitWorkData();
+            $allPtw = $this->readPermitWorkData(true);
             $ptwTotal = count($allPtw);
             $ptwActive = collect($allPtw)->where('status', 'Aktif')->count();
         } catch (\Throwable $e) {
@@ -656,7 +718,7 @@ class HseController extends Controller
         return storage_path('app/vehicle_cache.json');
     }
 
-    private function getVehicleCache(): ?array
+    private function getVehicleCache(bool $allowStale = false): ?array
     {
         $cacheFile = $this->vehicleCacheFile();
         if (! file_exists($cacheFile)) {
@@ -664,16 +726,25 @@ class HseController extends Controller
         }
 
         $content = json_decode((string) file_get_contents($cacheFile), true);
-        if (! is_array($content) || ! isset($content['expires_at'])) {
+        if (! is_array($content) || ! isset($content['data']) || ! is_array($content['data'])) {
             return null;
         }
 
-        // Cache expired (3 menit)
-        if (time() > $content['expires_at']) {
+        if (! $allowStale && (! isset($content['expires_at']) || time() > $content['expires_at'])) {
             return null;
         }
 
-        return $content['data'] ?? null;
+        return $content['data'];
+    }
+
+    private function isVehicleCacheFresh(): bool
+    {
+        $cacheFile = $this->vehicleCacheFile();
+        if (! file_exists($cacheFile)) {
+            return false;
+        }
+        $content = json_decode((string) file_get_contents($cacheFile), true);
+        return is_array($content) && isset($content['expires_at']) && time() <= $content['expires_at'] && ! empty($content['data']);
     }
 
     private function setVehicleCache(array $data): void
@@ -684,7 +755,7 @@ class HseController extends Controller
         }
 
         file_put_contents($this->vehicleCacheFile(), json_encode([
-            'expires_at' => time() + 5, // 5 detik untuk sinkronisasi real-time
+            'expires_at' => time() + self::CACHE_FRESH_TTL,
             'cached_at' => now()->format('Y-m-d H:i:s'),
             'data' => $data,
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
@@ -849,66 +920,77 @@ class HseController extends Controller
         return $result;
     }
 
-    private function readVehicleDataFromGoogle(): array
+    private function getVehicleCsvUrl(): string
+    {
+        return 'https://docs.google.com/spreadsheets/d/1CO8pQHO_ABBRgTYMZMV95WtHz68E16GbBQb53At81nQ/export?format=csv';
+    }
+
+    private function parseVehicleCsvContent(string $csvData): array
+    {
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, $csvData);
+        rewind($stream);
+
+        $headers = fgetcsv($stream);
+        if (! $headers) {
+            fclose($stream);
+            return [];
+        }
+
+        $normHeaders = [];
+        foreach ($headers as $h) {
+            $k = strtolower(trim((string) $h));
+            $k = preg_replace('/[^a-z0-9]+/', '_', $k);
+            $k = trim((string) $k, '_');
+            $normHeaders[] = $k;
+        }
+
+        $parsed = [];
+        while (($rowVals = fgetcsv($stream)) !== false) {
+            if ($rowVals === [null] || count($rowVals) === 0) continue;
+
+            $row = [];
+            foreach ($normHeaders as $idx => $key) {
+                $val = trim($rowVals[$idx] ?? '');
+                if ($val !== '') {
+                    if (!isset($row[$key]) || $row[$key] === '') {
+                        $row[$key] = $val;
+                    } else {
+                        if ($row[$key] !== $val && !str_contains($row[$key], $val)) {
+                            $row[$key] .= ' / ' . $val;
+                        }
+                    }
+                }
+            }
+            if (count($row) > 0) {
+                $parsed[] = $row;
+            }
+        }
+        fclose($stream);
+
+        return $this->normalizeAppsScriptData($parsed);
+    }
+
+    private function readVehicleDataFromGoogle(bool $allowStale = false): array
     {
         // ── 1) Cek cache dulu ──────────────────────────────────────
-        $cached = $this->getVehicleCache();
+        $cached = $this->getVehicleCache($allowStale);
         if ($cached !== null && count($cached) > 0) {
             return $cached;
         }
 
         // ── 2) PRIORITAS UTAMA: Parse CSV langsung dari spreadsheet yang diminta user
-        $csvUrl = 'https://docs.google.com/spreadsheets/d/1CO8pQHO_ABBRgTYMZMV95WtHz68E16GbBQb53At81nQ/export?format=csv';
+        $csvUrl = $this->getVehicleCsvUrl();
         try {
             $response = Http::timeout(30)->withOptions(['verify' => false])->get($csvUrl);
             if ($response->successful()) {
                 $csvData = trim($response->body());
                 if ($csvData) {
-                    $stream = fopen('php://memory', 'r+');
-                    fwrite($stream, $csvData);
-                    rewind($stream);
-                    
-                    $headers = fgetcsv($stream);
-                    if ($headers) {
-                        // Normalize headers
-                        $normHeaders = [];
-                        foreach ($headers as $h) {
-                            $k = strtolower(trim((string) $h));
-                            $k = preg_replace('/[^a-z0-9]+/', '_', $k);
-                            $k = trim((string) $k, '_');
-                            $normHeaders[] = $k;
-                        }
-
-                        $parsed = [];
-                        while (($rowVals = fgetcsv($stream)) !== false) {
-                            if ($rowVals === [null] || count($rowVals) === 0) continue;
-                            
-                            $row = [];
-                            foreach ($normHeaders as $idx => $key) {
-                                $val = trim($rowVals[$idx] ?? '');
-                                if ($val !== '') {
-                                    if (!isset($row[$key]) || $row[$key] === '') {
-                                        $row[$key] = $val;
-                                    } else {
-                                        if ($row[$key] !== $val && !str_contains($row[$key], $val)) {
-                                            $row[$key] .= ' / ' . $val;
-                                        }
-                                    }
-                                }
-                            }
-                            if (count($row) > 0) {
-                                $parsed[] = $row;
-                            }
-                        }
-                        fclose($stream);
-
-                        // Run it through normalizeAppsScriptData
-                        $finalParsed = $this->normalizeAppsScriptData($parsed);
-                        if (count($finalParsed) > 0) {
-                            $this->setVehicleCache($finalParsed);
-                            \Illuminate\Support\Facades\Log::info('Vehicle data loaded from CSV: ' . count($finalParsed) . ' records');
-                            return $finalParsed;
-                        }
+                    $finalParsed = $this->parseVehicleCsvContent($csvData);
+                    if (count($finalParsed) > 0) {
+                        $this->setVehicleCache($finalParsed);
+                        \Illuminate\Support\Facades\Log::info('Vehicle data loaded from CSV: ' . count($finalParsed) . ' records');
+                        return $finalParsed;
                     }
                 }
             }
@@ -916,12 +998,12 @@ class HseController extends Controller
             \Illuminate\Support\Facades\Log::warning('Google CSV fetch failed: ' . $e->getMessage());
         }
 
-        return [];
+        return $this->getVehicleCache(true) ?? [];
     }
 
-    private function readVehicleData(): array
+    private function readVehicleData(bool $allowStale = false): array
     {
-        $googleVehicles = $this->readVehicleDataFromGoogle();
+        $googleVehicles = $this->readVehicleDataFromGoogle($allowStale);
         if (count($googleVehicles) > 0) {
             return $googleVehicles;
         }
@@ -975,7 +1057,12 @@ class HseController extends Controller
 
     public function vehicleMonitoring()
     {
-        $vehicles = collect($this->readVehicleData())
+        if (request()->boolean('refresh')) {
+            $this->syncSourcesParallel(['vehicle'], false);
+        }
+        $this->shareSyncMeta('kendaraan');
+
+        $vehicles = collect($this->readVehicleData(true))
             ->map(function ($vehicle, $index) {
                 $simStatus = strtolower((string) ($vehicle['sim_status'] ?? ''));
                 if (! in_array($simStatus, ['good', 'warn', 'bad', 'empty'], true)) {
@@ -1168,7 +1255,12 @@ class HseController extends Controller
 
     public function monitorKwh()
     {
-        $records = $this->readRecords();
+        if (request()->boolean('refresh')) {
+            $this->syncSourcesParallel(['records'], false);
+        }
+        $this->shareSyncMeta('kwh');
+
+        $records = $this->readRecords(true);
 
         // Parse dates and add a sortable timestamp
         $mappedRecords = collect($records)->map(function ($record) {
@@ -1675,15 +1767,14 @@ class HseController extends Controller
         return storage_path('app/forklift_cache.json');
     }
 
-    private function getForkliftCache(): ?array
+    private function getForkliftCache(bool $allowStale = false): ?array
     {
         $cacheFile = $this->forkliftCacheFile();
         if (! file_exists($cacheFile)) {
             return null;
         }
 
-        // Cache 15 detik untuk feel real-time
-        if (time() - filemtime($cacheFile) > 15) {
+        if (! $allowStale && (time() - filemtime($cacheFile) > self::CACHE_FRESH_TTL)) {
             return null;
         }
 
@@ -1692,175 +1783,180 @@ class HseController extends Controller
         return is_array($data) ? $data : null;
     }
 
+    private function isForkliftCacheFresh(): bool
+    {
+        $cacheFile = $this->forkliftCacheFile();
+        return file_exists($cacheFile) && (time() - filemtime($cacheFile) <= self::CACHE_FRESH_TTL) && filesize($cacheFile) > 5;
+    }
+
     private function putForkliftCache(array $data): void
     {
-        file_put_contents($this->forkliftCacheFile(), json_encode($data, JSON_PRETTY_PRINT));
+        file_put_contents($this->forkliftCacheFile(), json_encode($data, JSON_UNESCAPED_SLASHES));
+    }
+
+    private function getForkliftCsvUrl(): string
+    {
+        return 'https://docs.google.com/spreadsheets/d/19FnuiEp-R_HYhnOD6JmgpdF1id-8Is_coEJ-_55hd3Y/export?format=csv';
+    }
+
+    private function parseForkliftCsvContent(string $csvData): array
+    {
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, $csvData);
+        rewind($stream);
+
+        $headers = fgetcsv($stream);
+        if (! $headers) {
+            fclose($stream);
+            return [];
+        }
+
+        // Normalize headers
+        $headers = array_map(function ($h) {
+            return strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/', '_', $h), '_'));
+        }, $headers);
+
+        // Find exactly which columns are "Kondisi..." to check for issues
+        $kondisiColumns = [];
+        $catatanColumn = null;
+        foreach ($headers as $index => $h) {
+            if (str_starts_with($h, 'kondisi_')) {
+                $kondisiColumns[] = $h;
+            }
+            if (str_contains($h, 'catatan') || str_contains($h, 'note')) {
+                $catatanColumn = $h;
+            }
+        }
+
+        $masterOperatorsList = [
+            "Abdurahman Soleh", "Ade Rohmat", "Ahmad Hasan", "Amar Saidin", "Asep Dedi", "Asep Mulyana",
+            "Bambang Wiyono", "Catur Febriawan", "Deni Hermawan", "Dudi Rusdi", "Ego Setyadi Prakoso",
+            "Eko Dwi Prasetyo", "Fadzri Aprimursid", "Iprul Zupri", "Irfan Zidny", "Isminto", "Iwan",
+            "Jamal Lulail", "M. Ridwansyah", "Sobari", "Suady Iskandar", "Syamsul Bahri", "Tohid",
+            "Williyanto Adi Sumantri", "Yordiansyah Hari Pangestu", "Yulianto (QC)", "Dwi Syahrudin (Forklift & Scissor Lift)",
+            "Dwiyanto (Forklift & Scissor Lift)", "Mas'ud (Forklift & Scissor Lift)", "Nanang Budianto (Scissor Lift)",
+            "Refa Diyatu Lukmana (Scissor Lift)", "Muhamad Maulana (Scissor Lift)", "Dion Permana (Scissor Lift)", "Warto (Scissor Lift)"
+        ];
+        $masterOperatorsMap = [];
+        foreach ($masterOperatorsList as $masterOp) {
+            $masterOperatorsMap[preg_replace('/[^a-z0-9]/i', '', strtolower($masterOp))] = $masterOp;
+        }
+
+        $aliases = [
+            'samsul' => 'Syamsul Bahri',
+            'samsulbahri' => 'Syamsul Bahri',
+            'asep d' => 'Asep Dedi',
+            'asep m' => 'Asep Mulyana',
+        ];
+
+        $records = [];
+        while (($row = fgetcsv($stream)) !== false) {
+            if (count($row) < count($headers)) {
+                $row = array_pad($row, count($headers), '');
+            }
+            if (count($row) > count($headers)) {
+                $row = array_slice($row, 0, count($headers));
+            }
+
+            $dataRow = array_combine($headers, $row);
+
+            $masalahCount = 0;
+            $adaRusak = false;
+            $issues = [];
+            foreach ($kondisiColumns as $col) {
+                $val = strtolower(trim($dataRow[$col] ?? ''));
+                if ($val !== '' && $val !== 'baik') {
+                    $masalahCount++;
+                    $cleanCol = str_replace('kondisi_', '', $col);
+                    $cleanCol = ucwords(str_replace('_', ' ', $cleanCol));
+                    $issues[] = $cleanCol;
+
+                    if (str_contains($val, 'rusak')) {
+                        $adaRusak = true;
+                    }
+                }
+            }
+
+            $timestampStr = $dataRow['timestamp'] ?? $dataRow['waktu'] ?? $dataRow['tanggal'] ?? '';
+            try {
+                if ($timestampStr) {
+                    $safeTimestampStr = str_replace('/', '-', $timestampStr);
+                    $dateObj = \Carbon\Carbon::parse($safeTimestampStr);
+                    $tgl = $dateObj->format('d/m/Y');
+                    $waktu = $dateObj->format('H:i');
+                } else {
+                    $tgl = '-';
+                    $waktu = '-';
+                }
+            } catch (\Exception $e) {
+                $tgl = $timestampStr;
+                $waktu = '-';
+            }
+
+            $operator = trim($dataRow['nama_operator_forklift'] ?? $dataRow['operator'] ?? $dataRow['nama'] ?? '-');
+            $rawLower = strtolower($operator);
+            $opRawClean = preg_replace('/[^a-z0-9]/i', '', $rawLower);
+
+            $matchedAlias = false;
+            foreach ($aliases as $k => $v) {
+                if (strpos($rawLower, $k) !== false || $opRawClean === str_replace(' ', '', $k)) {
+                    $operator = $v;
+                    $matchedAlias = true;
+                    break;
+                }
+            }
+
+            if (!$matchedAlias && isset($masterOperatorsMap[$opRawClean])) {
+                $operator = $masterOperatorsMap[$opRawClean];
+            }
+
+            $shift = trim($dataRow['shift'] ?? '-');
+            $unit = trim($dataRow['jenis_forklift_alat_angkut'] ?? $dataRow['unit'] ?? '-');
+            $dept = trim($dataRow['departemen'] ?? $dataRow['dept'] ?? '-');
+
+            $catatan = '';
+            if ($catatanColumn && isset($dataRow[$catatanColumn])) {
+                $catatan = trim($dataRow[$catatanColumn]);
+            }
+
+            $records[] = [
+                'tgl' => $tgl,
+                'waktu' => $waktu,
+                'operator' => $operator,
+                'unit' => $unit,
+                'dept' => $dept,
+                'shift' => $shift,
+                'masalah' => $masalahCount,
+                'rusak' => $adaRusak,
+                'issues' => $issues,
+                'catatan' => $catatan,
+                'raw_timestamp' => $timestampStr,
+            ];
+        }
+        fclose($stream);
+
+        usort($records, function ($a, $b) {
+            try {
+                $timeA = strtotime(str_replace('/', '-', $a['raw_timestamp']));
+                $timeB = strtotime(str_replace('/', '-', $b['raw_timestamp']));
+                return $timeB <=> $timeA;
+            } catch (\Exception $e) {
+                return 0;
+            }
+        });
+
+        return $records;
     }
 
     private function readForkliftDataFromGoogle(): array
     {
-        $csvUrl = 'https://docs.google.com/spreadsheets/d/19FnuiEp-R_HYhnOD6JmgpdF1id-8Is_coEJ-_55hd3Y/export?format=csv';
+        $csvUrl = $this->getForkliftCsvUrl();
         try {
             $response = \Illuminate\Support\Facades\Http::timeout(30)->withOptions(['verify' => false])->get($csvUrl);
             if ($response->successful()) {
                 $csvData = trim($response->body());
                 if ($csvData) {
-                    $stream = fopen('php://memory', 'r+');
-                    fwrite($stream, $csvData);
-                    rewind($stream);
-
-                    $headers = fgetcsv($stream);
-                    if (! $headers) {
-                        return [];
-                    }
-
-                    // Normalize headers
-                    $headers = array_map(function ($h) {
-                        return strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/', '_', $h), '_'));
-                    }, $headers);
-
-                    // Find exactly which columns are "Kondisi..." to check for issues
-                    $kondisiColumns = [];
-                    $catatanColumn = null;
-                    foreach ($headers as $index => $h) {
-                        if (str_starts_with($h, 'kondisi_')) {
-                            $kondisiColumns[] = $h;
-                        }
-                        if (str_contains($h, 'catatan') || str_contains($h, 'note')) {
-                            $catatanColumn = $h;
-                        }
-                    }
-
-                    $records = [];
-                    while (($row = fgetcsv($stream)) !== false) {
-                        // Pad array if row is shorter than headers
-                        if (count($row) < count($headers)) {
-                            $row = array_pad($row, count($headers), '');
-                        }
-                        
-                        // Slice row if longer than headers
-                        if (count($row) > count($headers)) {
-                            $row = array_slice($row, 0, count($headers));
-                        }
-
-                        $dataRow = array_combine($headers, $row);
-
-                        // Calculate masalah
-                        $masalahCount = 0;
-                        $adaRusak = false;
-                        $issues = [];
-                        foreach ($kondisiColumns as $col) {
-                            $val = strtolower(trim($dataRow[$col] ?? ''));
-                            if ($val !== '' && $val !== 'baik') {
-                                $masalahCount++;
-                                
-                                // Format nama kolom agar lebih enak dibaca (misal "kondisi_body__forklift_bersih_" jadi "Body - Forklift Bersih")
-                                $cleanCol = str_replace('kondisi_', '', $col);
-                                $cleanCol = ucwords(str_replace('_', ' ', $cleanCol));
-                                $issues[] = $cleanCol;
-
-                                if (str_contains($val, 'rusak')) {
-                                    $adaRusak = true;
-                                }
-                            }
-                        }
-                        
-                        // Fallbacks for standard columns
-                        $timestampStr = $dataRow['timestamp'] ?? $dataRow['waktu'] ?? $dataRow['tanggal'] ?? '';
-                        
-                        try {
-                            // Coba parsing ke format m/d/Y H:i:s atau d/m/Y H:i:s
-                            if ($timestampStr) {
-                                // Ganti slash dengan dash agar PHP membaca format sebagai d-m-Y (UK/Indo) bukan m/d/Y (US)
-                                $safeTimestampStr = str_replace('/', '-', $timestampStr);
-                                $dateObj = \Carbon\Carbon::parse($safeTimestampStr);
-                                $tgl = $dateObj->format('d/m/Y');
-                                $waktu = $dateObj->format('H:i');
-                            } else {
-                                $tgl = '-';
-                                $waktu = '-';
-                            }
-                        } catch (\Exception $e) {
-                            $tgl = $timestampStr;
-                            $waktu = '-';
-                        }
-                        
-                        // Asumsi header berdasarkan screenshot
-                        $operator = trim($dataRow['nama_operator_forklift'] ?? $dataRow['operator'] ?? $dataRow['nama'] ?? '-');
-                        
-                        // Normalisasi Typo
-                        $rawLower = strtolower($operator);
-                        $opRawClean = preg_replace('/[^a-z0-9]/i', '', $rawLower);
-                        $aliases = [
-                            'samsul' => 'Syamsul Bahri',
-                            'samsulbahri' => 'Syamsul Bahri',
-                            'asep d' => 'Asep Dedi',
-                            'asep m' => 'Asep Mulyana',
-                        ];
-                        
-                        $matchedAlias = false;
-                        foreach ($aliases as $k => $v) {
-                            if (strpos($rawLower, $k) !== false || $opRawClean === str_replace(' ', '', $k)) {
-                                $operator = $v;
-                                $matchedAlias = true;
-                                break;
-                            }
-                        }
-                        
-                        if (!$matchedAlias) {
-                            $masterOperatorsList = [
-                                "Abdurahman Soleh", "Ade Rohmat", "Ahmad Hasan", "Amar Saidin", "Asep Dedi", "Asep Mulyana",
-                                "Bambang Wiyono", "Catur Febriawan", "Deni Hermawan", "Dudi Rusdi", "Ego Setyadi Prakoso",
-                                "Eko Dwi Prasetyo", "Fadzri Aprimursid", "Iprul Zupri", "Irfan Zidny", "Isminto", "Iwan",
-                                "Jamal Lulail", "M. Ridwansyah", "Sobari", "Suady Iskandar", "Syamsul Bahri", "Tohid",
-                                "Williyanto Adi Sumantri", "Yordiansyah Hari Pangestu", "Yulianto (QC)", "Dwi Syahrudin (Forklift & Scissor Lift)",
-                                "Dwiyanto (Forklift & Scissor Lift)", "Mas'ud (Forklift & Scissor Lift)", "Nanang Budianto (Scissor Lift)",
-                                "Refa Diyatu Lukmana (Scissor Lift)", "Muhamad Maulana (Scissor Lift)", "Dion Permana (Scissor Lift)", "Warto (Scissor Lift)"
-                            ];
-                            foreach ($masterOperatorsList as $masterOp) {
-                                $masterClean = preg_replace('/[^a-z0-9]/i', '', strtolower($masterOp));
-                                if ($masterClean === $opRawClean) {
-                                    $operator = $masterOp;
-                                    break;
-                                }
-                            }
-                        }
-                        $shift = trim($dataRow['shift'] ?? '-');
-                        $unit = trim($dataRow['jenis_forklift_alat_angkut'] ?? $dataRow['unit'] ?? '-');
-                        $dept = trim($dataRow['departemen'] ?? $dataRow['dept'] ?? '-');
-                        
-                        $catatan = '';
-                        if ($catatanColumn && isset($dataRow[$catatanColumn])) {
-                            $catatan = trim($dataRow[$catatanColumn]);
-                        }
-
-                        $records[] = [
-                            'tgl' => $tgl,
-                            'waktu' => $waktu,
-                            'operator' => $operator,
-                            'unit' => $unit,
-                            'dept' => $dept,
-                            'shift' => $shift,
-                            'masalah' => $masalahCount,
-                            'rusak' => $adaRusak,
-                            'issues' => $issues,
-                            'catatan' => $catatan,
-                            'raw_timestamp' => $timestampStr,
-                        ];
-                    }
-                    
-                    // Sort descending by timestamp (latest first)
-                    usort($records, function ($a, $b) {
-                        try {
-                            $timeA = strtotime(str_replace('/', '-', $a['raw_timestamp']));
-                            $timeB = strtotime(str_replace('/', '-', $b['raw_timestamp']));
-                            return $timeB <=> $timeA;
-                        } catch (\Exception $e) {
-                            return 0;
-                        }
-                    });
-
-                    return $records;
+                    return $this->parseForkliftCsvContent($csvData);
                 }
             }
         } catch (\Throwable $e) {
@@ -1870,23 +1966,25 @@ class HseController extends Controller
         return [];
     }
 
-    private function readForkliftData(): array
+    private function readForkliftData(bool $allowStale = false): array
     {
         // 1) Cek cache dulu
-        $cached = $this->getForkliftCache();
+        $cached = $this->getForkliftCache($allowStale);
         if ($cached !== null && count($cached) > 0) {
             return $cached;
         }
 
         // 2) Parse CSV dari Google
         $googleData = $this->readForkliftDataFromGoogle();
-        
+
         // Simpan ke cache jika sukses
         if (count($googleData) > 0) {
             $this->putForkliftCache($googleData);
+            return $googleData;
         }
-        
-        return $googleData;
+
+        // Fallback ke stale cache jika Google gagal
+        return $this->getForkliftCache(true) ?? [];
     }
 
     private function getForkliftStats(array $allRows, $filterOp = null, $filterUnit = null): array
@@ -2011,7 +2109,12 @@ class HseController extends Controller
 
     public function monitorForklift()
     {
-        $allRows = $this->readForkliftData();
+        if (request()->boolean('refresh')) {
+            $this->syncSourcesParallel(['forklift'], false);
+        }
+        $this->shareSyncMeta('forklift');
+
+        $allRows = $this->readForkliftData(true);
         $stats = $this->getForkliftStats($allRows);
         
         // Ambil 5000 data terbaru untuk render awal agar tidak ada yang tenggelam
@@ -2085,9 +2188,67 @@ class HseController extends Controller
         ]);
     }
 
-    private function readPermitDataFromGoogle(): array
+    private function permitEntryCacheFile(): string
     {
-        $csvUrl = env('PERMIT_ENTRY_CSV_URL');
+        return storage_path('app/permit_entry_cache.json');
+    }
+
+    private function getPermitEntryCache(bool $allowStale = false): ?array
+    {
+        $cacheFile = $this->permitEntryCacheFile();
+        if (! file_exists($cacheFile)) {
+            return null;
+        }
+
+        $content = json_decode((string) file_get_contents($cacheFile), true);
+        if (! is_array($content) || ! isset($content['data']) || ! is_array($content['data'])) {
+            return null;
+        }
+
+        if (! $allowStale && (! isset($content['expires_at']) || time() > $content['expires_at'])) {
+            return null;
+        }
+
+        return $content['data'];
+    }
+
+    private function isPermitEntryCacheFresh(): bool
+    {
+        $cacheFile = $this->permitEntryCacheFile();
+        if (! file_exists($cacheFile)) {
+            return false;
+        }
+        $content = json_decode((string) file_get_contents($cacheFile), true);
+        return is_array($content) && isset($content['expires_at']) && time() <= $content['expires_at'] && ! empty($content['data']);
+    }
+
+    private function setPermitEntryCache(array $data): void
+    {
+        $directory = dirname($this->permitEntryCacheFile());
+        if (! is_dir($directory)) {
+            mkdir($directory, 0777, true);
+        }
+
+        file_put_contents($this->permitEntryCacheFile(), json_encode([
+            'expires_at' => time() + self::CACHE_FRESH_TTL,
+            'cached_at' => now()->format('Y-m-d H:i:s'),
+            'data' => $data,
+        ], JSON_UNESCAPED_SLASHES));
+    }
+
+    private function getPermitEntryCsvUrl(): string
+    {
+        return (string) env('PERMIT_ENTRY_CSV_URL', '');
+    }
+
+    private function readPermitDataFromGoogle(bool $allowStale = false): array
+    {
+        $cached = $this->getPermitEntryCache($allowStale);
+        if ($cached !== null && count($cached) > 0) {
+            return $cached;
+        }
+
+        $csvUrl = $this->getPermitEntryCsvUrl();
         if (empty($csvUrl)) {
             return [];
         }
@@ -2097,14 +2258,31 @@ class HseController extends Controller
             if ($response->successful()) {
                 $csvData = trim($response->body());
                 if ($csvData) {
-                    $stream = fopen('php://memory', 'r+');
-                    fwrite($stream, $csvData);
-                    rewind($stream);
-
-                    $headers = fgetcsv($stream);
-                    if (! $headers) {
-                        return [];
+                    $records = $this->parsePermitEntryCsvContent($csvData);
+                    if (count($records) > 0) {
+                        $this->setPermitEntryCache($records);
                     }
+                    return $records;
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Google CSV Permit Entry fetch failed: ' . $e->getMessage());
+        }
+
+        return $this->getPermitEntryCache(true) ?? [];
+    }
+
+    private function parsePermitEntryCsvContent(string $csvData): array
+    {
+        $stream = fopen('php://memory', 'r+');
+        fwrite($stream, $csvData);
+        rewind($stream);
+
+        $headers = fgetcsv($stream);
+        if (! $headers) {
+            fclose($stream);
+            return [];
+        }
 
                     // Normalize headers (lowercase, replace spaces with _)
                     $headers = array_map(function ($h) {
@@ -2244,18 +2422,16 @@ class HseController extends Controller
 
                     // Limit to 5000 records to prevent frontend lag
                     return array_slice($records, 0, 5000);
-                }
-            }
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Google CSV Permit Entry fetch failed: ' . $e->getMessage());
-        }
-
-        return [];
     }
 
     public function permitEntry(Request $request)
     {
-        $realData = $this->readPermitDataFromGoogle();
+        if ($request->boolean('refresh')) {
+            $this->syncSourcesParallel(['permit_entry'], false);
+        }
+        $this->shareSyncMeta('pte');
+
+        $realData = $this->readPermitDataFromGoogle(true);
         
         $isDummy = false;
         if (count($realData) > 0) {
@@ -2290,7 +2466,7 @@ class HseController extends Controller
         return storage_path('app/permit_work_cache.json');
     }
 
-    private function getPermitWorkCache(): ?array
+    private function getPermitWorkCache(bool $allowStale = false): ?array
     {
         $cacheFile = $this->permitWorkCacheFile();
         if (! file_exists($cacheFile)) {
@@ -2298,16 +2474,25 @@ class HseController extends Controller
         }
 
         $content = json_decode((string) file_get_contents($cacheFile), true);
-        if (! is_array($content) || ! isset($content['expires_at'])) {
+        if (! is_array($content) || ! isset($content['data']) || ! is_array($content['data'])) {
             return null;
         }
 
-        // Cache expired (5 detik untuk sinkronisasi real-time)
-        if (time() > $content['expires_at']) {
+        if (! $allowStale && (! isset($content['expires_at']) || time() > $content['expires_at'])) {
             return null;
         }
 
-        return $content['data'] ?? null;
+        return $content['data'];
+    }
+
+    private function isPermitWorkCacheFresh(): bool
+    {
+        $cacheFile = $this->permitWorkCacheFile();
+        if (! file_exists($cacheFile)) {
+            return false;
+        }
+        $content = json_decode((string) file_get_contents($cacheFile), true);
+        return is_array($content) && isset($content['expires_at']) && time() <= $content['expires_at'] && ! empty($content['data']);
     }
 
     private function setPermitWorkCache(array $data): void
@@ -2318,10 +2503,16 @@ class HseController extends Controller
         }
 
         file_put_contents($this->permitWorkCacheFile(), json_encode([
-            'expires_at' => time() + 5,
+            'expires_at' => time() + self::CACHE_FRESH_TTL,
             'cached_at' => now()->format('Y-m-d H:i:s'),
             'data' => $data,
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        ], JSON_UNESCAPED_SLASHES));
+    }
+
+    private function getPermitWorkCsvUrl(): string
+    {
+        $defaultUrl = 'https://docs.google.com/spreadsheets/d/100QGd4V6baMY9ZZGwLYDlTIm3U9RC3MN9GvmHhBl_Dc/export?format=csv';
+        return (string) env('PERMIT_WORK_CSV_URL', $defaultUrl);
     }
 
     /**
@@ -2438,17 +2629,16 @@ class HseController extends Controller
     /**
      * Baca data Permit to Work dari Google Spreadsheet CSV atau fallback ke cache/demo.
      */
-    public function readPermitWorkData(): array
+    public function readPermitWorkData(bool $allowStale = false): array
     {
-        // 1. Cek cache real-time
-        $cached = $this->getPermitWorkCache();
+        // 1. Cek cache
+        $cached = $this->getPermitWorkCache($allowStale);
         if ($cached !== null && count($cached) > 0) {
             return $cached;
         }
 
         // 2. Baca langsung dari Google Spreadsheet CSV
-        $defaultUrl = 'https://docs.google.com/spreadsheets/d/100QGd4V6baMY9ZZGwLYDlTIm3U9RC3MN9GvmHhBl_Dc/export?format=csv';
-        $csvUrl = env('PERMIT_WORK_CSV_URL', $defaultUrl);
+        $csvUrl = $this->getPermitWorkCsvUrl();
 
         if (!empty($csvUrl)) {
             try {
@@ -2467,6 +2657,12 @@ class HseController extends Controller
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning('Google CSV Permit Work fetch failed: ' . $e->getMessage());
             }
+        }
+
+        // 2b. Fallback ke stale cache jika Google gagal
+        $staleCached = $this->getPermitWorkCache(true);
+        if ($staleCached !== null && count($staleCached) > 0) {
+            return $staleCached;
         }
 
         // 3. Fallback ke file backup lokal jika ada
@@ -2546,11 +2742,262 @@ class HseController extends Controller
 
     public function permitWork(Request $request)
     {
-        $data = $this->readPermitWorkData();
+        if ($request->boolean('refresh')) {
+            $this->syncSourcesParallel(['permit_work'], false);
+        }
+        $this->shareSyncMeta('ptw');
+
+        $data = $this->readPermitWorkData(true);
 
         return view('pages.permit-work', [
             'dummyData' => $data,
             'isDummy' => false,
+        ]);
+    }
+
+    // =========================================================
+    // PARALLEL SYNC & STALE-WHILE-REVALIDATE HELPERS
+    // =========================================================
+
+    private function scopeSources(string $scope): array
+    {
+        return match ($scope) {
+            'kwh' => ['records'],
+            'forklift' => ['forklift'],
+            'kendaraan' => ['vehicle'],
+            'pte' => ['permit_entry'],
+            'ptw' => ['permit_work'],
+            default => ['records', 'forklift', 'vehicle', 'permit_entry', 'permit_work'],
+        };
+    }
+
+    private function hasCacheData(string $source): bool
+    {
+        return match ($source) {
+            'records' => file_exists($this->storageFile()) && filesize($this->storageFile()) > 5,
+            'forklift' => file_exists($this->forkliftCacheFile()) && filesize($this->forkliftCacheFile()) > 5,
+            'vehicle' => ! empty($this->getVehicleCache(true)),
+            'permit_entry' => ! empty($this->getPermitEntryCache(true)),
+            'permit_work' => ! empty($this->getPermitWorkCache(true)),
+            default => false,
+        };
+    }
+
+    private function isSourceFresh(string $source): bool
+    {
+        return match ($source) {
+            'records' => $this->isRecordsCacheFresh() && $this->hasCacheData('records'),
+            'forklift' => $this->isForkliftCacheFresh(),
+            'vehicle' => $this->isVehicleCacheFresh(),
+            'permit_entry' => empty($this->getPermitEntryCsvUrl()) || $this->isPermitEntryCacheFresh(),
+            'permit_work' => $this->isPermitWorkCacheFresh(),
+            default => true,
+        };
+    }
+
+    private function isScopeStale(string $scope): bool
+    {
+        foreach ($this->scopeSources($scope) as $source) {
+            if (! $this->isSourceFresh($source)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function shareSyncMeta(string $scope): void
+    {
+        View::share('syncScope', $scope);
+        View::share('isSyncStale', $this->isScopeStale($scope));
+    }
+
+    private function getSourceDataHash(string $source): string
+    {
+        return match ($source) {
+            'records' => file_exists($this->storageFile()) ? (string) md5_file($this->storageFile()) : '',
+            'forklift' => file_exists($this->forkliftCacheFile()) ? (string) md5_file($this->forkliftCacheFile()) : '',
+            'vehicle' => md5(json_encode($this->getVehicleCache(true) ?? [])),
+            'permit_entry' => md5(json_encode($this->getPermitEntryCache(true) ?? [])),
+            'permit_work' => md5(json_encode($this->getPermitWorkCache(true) ?? [])),
+            default => '',
+        };
+    }
+
+    /**
+     * Sinkronkan sumber data Google Spreadsheet secara paralel menggunakan Http::pool().
+     */
+    private function syncSourcesParallel(array $sources, bool $onlyStale = true): array
+    {
+        $targets = [];
+        foreach ($sources as $source) {
+            if (! $onlyStale || ! $this->isSourceFresh($source)) {
+                $targets[] = $source;
+            }
+        }
+
+        if (empty($targets)) {
+            return ['synced' => [], 'changed' => false];
+        }
+
+        $beforeHashes = [];
+        $poolUrls = [];
+        foreach ($targets as $source) {
+            $beforeHashes[$source] = $this->getSourceDataHash($source);
+            switch ($source) {
+                case 'records':
+                    foreach ($this->getRecordsSheetUrls() as $k => $u) {
+                        $poolUrls[$k] = $u;
+                    }
+                    break;
+                case 'vehicle':
+                    $poolUrls['vehicle'] = $this->getVehicleCsvUrl();
+                    break;
+                case 'forklift':
+                    $poolUrls['forklift'] = $this->getForkliftCsvUrl();
+                    break;
+                case 'permit_entry':
+                    $u = $this->getPermitEntryCsvUrl();
+                    if ($u !== '') {
+                        $poolUrls['permit_entry'] = $u;
+                    }
+                    break;
+                case 'permit_work':
+                    $u = $this->getPermitWorkCsvUrl();
+                    if ($u !== '') {
+                        $poolUrls['permit_work'] = $u;
+                    }
+                    break;
+            }
+        }
+
+        if (empty($poolUrls)) {
+            return ['synced' => [], 'changed' => false];
+        }
+
+        $responses = [];
+        try {
+            $responses = Http::pool(function (Pool $pool) use ($poolUrls) {
+                $calls = [];
+                foreach ($poolUrls as $key => $url) {
+                    $req = $pool->as($key)
+                        ->timeout(25)
+                        ->withOptions(['verify' => false, 'allow_redirects' => true]);
+                    if (str_starts_with($key, 'records_')) {
+                        $req = $req->withHeaders([
+                            'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                            'Accept' => 'text/csv,text/plain,*/*',
+                        ]);
+                    }
+                    $calls[] = $req->get($url);
+                }
+                return $calls;
+            });
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Parallel sync pool failed: ' . $e->getMessage());
+        }
+
+        $synced = [];
+        $changed = false;
+
+        foreach ($targets as $source) {
+            try {
+                if ($source === 'records') {
+                    $allRecords = [];
+                    foreach (['records_sheet1', 'records_form'] as $k) {
+                        $resp = $responses[$k] ?? null;
+                        if ($resp instanceof Response && $resp->successful()) {
+                            $csv = trim($resp->body());
+                            if ($csv !== '') {
+                                $allRecords = array_merge($allRecords, $this->parseRecordsCsvContent($csv));
+                            }
+                        }
+                    }
+                    if (count($allRecords) > 0) {
+                        $this->writeRecords($allRecords);
+                        $synced[] = 'records';
+                    }
+                } elseif ($source === 'vehicle') {
+                    $resp = $responses['vehicle'] ?? null;
+                    if ($resp instanceof Response && $resp->successful()) {
+                        $csv = trim($resp->body());
+                        if ($csv !== '') {
+                            $parsed = $this->parseVehicleCsvContent($csv);
+                            if (count($parsed) > 0) {
+                                $this->setVehicleCache($parsed);
+                                $synced[] = 'vehicle';
+                            }
+                        }
+                    }
+                } elseif ($source === 'forklift') {
+                    $resp = $responses['forklift'] ?? null;
+                    if ($resp instanceof Response && $resp->successful()) {
+                        $csv = trim($resp->body());
+                        if ($csv !== '') {
+                            $parsed = $this->parseForkliftCsvContent($csv);
+                            if (count($parsed) > 0) {
+                                $this->putForkliftCache($parsed);
+                                $synced[] = 'forklift';
+                            }
+                        }
+                    }
+                } elseif ($source === 'permit_entry') {
+                    $resp = $responses['permit_entry'] ?? null;
+                    if ($resp instanceof Response && $resp->successful()) {
+                        $csv = trim($resp->body());
+                        if ($csv !== '') {
+                            $parsed = $this->parsePermitEntryCsvContent($csv);
+                            if (count($parsed) > 0) {
+                                $this->setPermitEntryCache($parsed);
+                                $synced[] = 'permit_entry';
+                            }
+                        }
+                    }
+                } elseif ($source === 'permit_work') {
+                    $resp = $responses['permit_work'] ?? null;
+                    if ($resp instanceof Response && $resp->successful()) {
+                        $csv = trim($resp->body());
+                        if ($csv !== '') {
+                            $parsed = $this->parsePermitWorkCsvContent($csv);
+                            if (count($parsed) > 0) {
+                                $this->setPermitWorkCache($parsed);
+                                @file_put_contents(storage_path('app/permit_work.csv'), $csv);
+                                $synced[] = 'permit_work';
+                            }
+                        }
+                    }
+                }
+
+                if ($this->getSourceDataHash($source) !== ($beforeHashes[$source] ?? '')) {
+                    $changed = true;
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning("Parallel sync parse failed for {$source}: " . $e->getMessage());
+            }
+        }
+
+        return [
+            'synced' => $synced,
+            'changed' => $changed,
+        ];
+    }
+
+    /**
+     * Endpoint background/manual sync cache Google Spreadsheet secara paralel.
+     */
+    public function apiSync(Request $request)
+    {
+        $scope = (string) $request->query('scope', 'all');
+        $force = $request->boolean('force', false);
+        $sources = $this->scopeSources($scope);
+
+        $result = $this->syncSourcesParallel($sources, ! $force);
+
+        return response()->json([
+            'status' => 'ok',
+            'scope' => $scope,
+            'synced' => $result['synced'],
+            'changed' => $result['changed'],
+            'synced_at' => now()->timezone('Asia/Jakarta')->format('d/m/Y, H:i:s') . ' WIB',
         ]);
     }
 }
