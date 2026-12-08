@@ -23,12 +23,6 @@
             </p>
         </div>
     </div>
-    <div class="page-actions">
-        <a href="{{ route('hse.form') }}" class="btn btn-primary" style="text-decoration: none;">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-            <span>Input Data</span>
-        </a>
-    </div>
 </div>
 
 <div class="stack">
@@ -229,9 +223,15 @@
 
     <section class="panel" id="dashboard-input" aria-labelledby="h-input-data" style="scroll-margin-top: calc(var(--header-h) + 24px);" data-filter-scope="input_monitoring">
         <div class="panel-head" style="display: flex; flex-direction: column; gap: 16px;">
-            <div>
-                <h2 id="h-input-data">Data Prycam</h2>
-                <p>Data yang diinput melalui form monitoring. Total: <strong>{{ $inputRows->count() }}</strong> record.</p>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <div>
+                    <h2 id="h-input-data">Data Prycam</h2>
+                    <p>Data yang diinput melalui form monitoring. Total: <strong>{{ $inputRows->count() }}</strong> record.</p>
+                </div>
+                <a href="{{ route('hse.form') }}" class="btn btn-primary" style="text-decoration: none;">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                    <span>Input Data</span>
+                </a>
             </div>
             @if($inputRows->isNotEmpty())
             <div class="filter-bar" style="margin-top: 8px;">
