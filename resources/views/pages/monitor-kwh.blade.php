@@ -552,6 +552,14 @@
             backdrop: `rgba(15, 23, 42, 0.4)`
         }).then((result) => {
             if (result.isConfirmed) {
+                Swal.fire({
+                    title: 'Menghapus...',
+                    text: 'Mohon tunggu sebentar',
+                    allowOutsideClick: false,
+                    showConfirmButton: false,
+                    backdrop: 'rgba(15, 23, 42, 0.4)',
+                    didOpen: () => Swal.showLoading()
+                });
                 btn.closest('form').submit();
             }
         });

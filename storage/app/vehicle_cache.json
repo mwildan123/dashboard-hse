@@ -1,6 +1,6 @@
 {
-    "expires_at": 1796265199,
-    "cached_at": "2026-12-03 02:31:19",
+    "expires_at": 1796702406,
+    "cached_at": "2026-12-08 03:58:06",
     "data": [
         {
             "nama": "nauvalia octora",
@@ -3179,6 +3179,20 @@
             "foto_sim_c": "",
             "foto_stnk": "https://drive.google.com/open?id=1z_vd6I5klW6vHIJc4I5dkHba8e2mwcf4",
             "updated_at": "11/3/2026 6:19:20"
+        },
+        {
+            "nama": "Risky Reza pradhana",
+            "jenis": "Motor",
+            "plat": "D 2046 UFS",
+            "sim": "SIM C",
+            "sim_exp": "4/26/2030",
+            "sim_status": "good",
+            "stnk_exp": "-",
+            "stnk_status": "good",
+            "foto_sim_a": "https://drive.google.com/open?id=1Wy2_9QY5HjyS5FjxHwZlyVLedqB_GBJt",
+            "foto_sim_c": "",
+            "foto_stnk": "https://drive.google.com/open?id=1ex4viZ4cHI00BquzB88fhH5d4gKfyqld",
+            "updated_at": "12/7/2026 11:38:41"
         }
     ]
 }

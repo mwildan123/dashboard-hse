@@ -7298,5 +7298,25 @@
         "consumed_office": "10279.9",
         "jam_pencatatan": "10:15:00",
         "picture": "https://drive.google.com/file/d/1QSZczIP7vaDSBRX9gAUO8wW0YsD87Iap/view"
+    },
+    {
+        "timestamp": "03/12/2026 13:23:12",
+        "tanggal": "03/12/2026",
+        "panel": "",
+        "bulan": "",
+        "tahun": "",
+        "watt": "",
+        "kw": "",
+        "kwh": "",
+        "consumed": "",
+        "keterangan": "",
+        "kw_utama": "",
+        "kwh_utama": "13500963",
+        "consumed_utama": "21840",
+        "kw_office": "",
+        "kwh_office": "4553687.3",
+        "consumed_office": "6610.1",
+        "jam_pencatatan": "10:10:00",
+        "picture": "https://drive.google.com/file/d/1Ywn4rXbrvSuKHEHqq3Uu8QUcp5OzZ6nS/view"
     }
 ]

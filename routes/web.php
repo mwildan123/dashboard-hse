@@ -18,7 +18,13 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', [HseController::class, 'beranda'])->name('beranda');
 
 Route::get('/permit-entry', [HseController::class, 'permitEntry'])->name('permit-entry');
+Route::get('/permit-entry/form', [HseController::class, 'permitEntryForm'])->name('permit-entry.form');
+Route::post('/permit-entry/store', [HseController::class, 'permitEntryStore'])->name('permit-entry.store');
+Route::delete('/permit-entry/delete/{id}', [HseController::class, 'permitEntryDelete'])->name('permit-entry.delete');
 Route::get('/permit-work', [HseController::class, 'permitWork'])->name('permit-work');
+Route::get('/permit-work/form', [HseController::class, 'permitWorkForm'])->name('permit-work.form');
+Route::post('/permit-work/store', [HseController::class, 'permitWorkStore'])->name('permit-work.store');
+Route::delete('/permit-work/delete/{id}', [HseController::class, 'permitWorkDelete'])->name('permit-work.delete');
 
 Route::get('/test-sheet', function () {
     $hse = app(HseController::class);

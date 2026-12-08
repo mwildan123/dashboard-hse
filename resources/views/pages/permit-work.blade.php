@@ -74,6 +74,12 @@
             @endif
         </p>
     </div>
+    <div class="page-actions">
+        <a href="{{ route('permit-work.form') }}" class="btn btn-primary" style="text-decoration: none;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span>Input Data</span>
+        </a>
+    </div>
 </div>
 
 <div class="stack">
@@ -162,6 +168,7 @@
                     <th style="width: 140px;">SEBAGAI</th>
                     <th style="width: 180px;">JENIS PEKERJAAN</th>
                     <th>DESKRIPSI &amp; LOKASI</th>
+                    <th class="print-action-col" style="width: 72px; text-align: center;">AKSI</th>
                 </tr>
             </thead>
             <tbody id="table-body-ptw">
@@ -172,8 +179,11 @@
     <div id="pag-ptw" class="table-pagination"></div>
 </section>
 
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
     var dummyData = @json($dummyData);
+    var ptwCsrfToken = @json(csrf_token());
+    var ptwDeleteBaseUrl = @json(url('/permit-work/delete'));
     var lastDataJson = JSON.stringify(dummyData);
     var pagPtw = null;
     var POLL_INTERVAL = 15000; // 15 detik sinkronisasi real-time
@@ -248,6 +258,32 @@
         cari: ''
     };
 
+    function confirmDelete(btn) {
+        Swal.fire({
+            title: 'Hapus data ini?',
+            text: "Data yang dihapus tidak bisa dikembalikan!",
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#ef4444',
+            cancelButtonColor: '#94a3b8',
+            confirmButtonText: 'Ya, hapus!',
+            cancelButtonText: 'Batal',
+            backdrop: 'rgba(15, 23, 42, 0.4)'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                Swal.fire({
+                    title: 'Menghapus...',
+                    text: 'Mohon tunggu sebentar',
+                    allowOutsideClick: false,
+                    showConfirmButton: false,
+                    backdrop: 'rgba(15, 23, 42, 0.4)',
+                    didOpen: () => Swal.showLoading()
+                });
+                btn.closest('form').submit();
+            }
+        });
+    }
+
     function renderTable(data, resetPage) {
         if (typeof resetPage === 'undefined') resetPage = false;
 
@@ -255,7 +291,7 @@
         tbody.innerHTML = '';
 
         if (data.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 36px; color: var(--ink-3);">Tidak ada data Permit to Work yang sesuai filter.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 36px; color: var(--ink-3);">Tidak ada data Permit to Work yang sesuai filter.</td></tr>';
             if (pagPtw) pagPtw.refresh();
             return;
         }
@@ -274,6 +310,22 @@
             var lokasiHtml = safeLokasi ? '<div style="font-size: 12px; color: var(--ink-3); margin-top: 2px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -1px; margin-right: 3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>' + safeLokasi + '</div>' : '';
             var workersHtml = safePekerja ? '<div style="font-size: 11.5px; color: var(--ink-3); margin-top: 2px;">Pekerja: ' + safePekerja + '</div>' : '';
 
+            var aksiHtml = '<td class="print-action-col" style="text-align: center; color: #94a3b8; font-size: 12px;" title="Data permanen dari Google Spreadsheet">-</td>';
+            if (row._source === 'form' && row._delete_key) {
+                var actionUrl = ptwDeleteBaseUrl + '/' + encodeURIComponent(row._delete_key);
+                aksiHtml = `
+                    <td class="print-action-col" style="text-align: center;">
+                        <form action="${escapeHtml(actionUrl)}" method="POST" style="margin:0;">
+                            <input type="hidden" name="_token" value="${escapeHtml(ptwCsrfToken)}">
+                            <input type="hidden" name="_method" value="DELETE">
+                            <button type="button" style="background:none; border:none; padding:4px; color:#ef4444; cursor:pointer;" onclick="confirmDelete(this)" title="Hapus Data Input">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                            </button>
+                        </form>
+                    </td>
+                `;
+            }
+
             tr.innerHTML = `
                 <td style="white-space: nowrap;">
                     ${safeTanggal || '-'}
@@ -291,6 +343,7 @@
                     ${deskripsiHtml}
                     ${lokasiHtml}
                 </td>
+                ${aksiHtml}
             `;
             tbody.appendChild(tr);
         });

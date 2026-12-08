@@ -55,6 +55,12 @@
             @endif
         </p>
     </div>
+    <div class="page-actions">
+        <a href="{{ route('permit-entry.form') }}" class="btn btn-primary" style="text-decoration: none;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span>Input Data</span>
+        </a>
+    </div>
 </div>
 
 <div class="stack">
@@ -144,6 +150,7 @@
                     <th>JAM MASUK</th>
                     <th>JAM KELUAR</th>
                     <th>TOTAL DURASI</th>
+                    <th class="print-action-col" style="width: 72px; text-align: center;">AKSI</th>
                 </tr>
             </thead>
             <tbody id="table-body">
@@ -155,8 +162,11 @@
 </section>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
     var dummyData = @json($dummyData);
+    var pteCsrfToken = @json(csrf_token());
+    var pteDeleteBaseUrl = @json(url('/permit-entry/delete'));
     var chartTrenInst = null;
     var chartInstansiInst = null;
     var pagPermit = null;
@@ -184,6 +194,10 @@
                     return m > 0 ? (h + ' Jam ' + m + ' Menit') : (h + ' Jam');
                 }
             }
+        }
+
+        if (row.jam_keluar === '-') {
+            return '-';
         }
 
         // Fallback from decimal row.total_jam
@@ -233,25 +247,77 @@
         return d + ' ' + (bulan[m] || parts[1]) + ' ' + y;
     }
 
+    function escapeHtml(str) {
+        return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function confirmDelete(btn) {
+        Swal.fire({
+            title: 'Hapus data ini?',
+            text: "Data yang dihapus tidak bisa dikembalikan!",
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#ef4444',
+            cancelButtonColor: '#94a3b8',
+            confirmButtonText: 'Ya, hapus!',
+            cancelButtonText: 'Batal',
+            backdrop: 'rgba(15, 23, 42, 0.4)'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                Swal.fire({
+                    title: 'Menghapus...',
+                    text: 'Menyinkronkan penghapusan ke Google Sheet',
+                    allowOutsideClick: false,
+                    showConfirmButton: false,
+                    backdrop: 'rgba(15, 23, 42, 0.4)',
+                    didOpen: () => Swal.showLoading()
+                });
+                btn.closest('form').submit();
+            }
+        });
+    }
+
     function renderTable(data) {
         var tbody = document.getElementById('table-body');
         tbody.innerHTML = '';
         
         if (data.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center" style="padding:20px; color:#6b7280;">Tidak ada data ditemukan.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center" style="padding:20px; color:#6b7280;">Tidak ada data ditemukan.</td></tr>';
             if (pagPermit && typeof pagPermit.refresh === 'function') pagPermit.refresh();
             return;
         }
 
         data.forEach(function(row) {
             var tr = document.createElement('tr');
+            var aksiHtml = '<td class="print-action-col" style="text-align: center; color: #94a3b8; font-size: 12px;" title="Data permanen dari Google Spreadsheet">-</td>';
+            if (row._source === 'form' && row._delete_key) {
+                var actionUrl = pteDeleteBaseUrl + '/' + encodeURIComponent(row._delete_key);
+                aksiHtml = `
+                    <td class="print-action-col" style="text-align: center;">
+                        <form action="${escapeHtml(actionUrl)}" method="POST" style="margin:0;">
+                            <input type="hidden" name="_token" value="${escapeHtml(pteCsrfToken)}">
+                            <input type="hidden" name="_method" value="DELETE">
+                            <button type="button" style="background:none; border:none; padding:4px; color:#ef4444; cursor:pointer;" onclick="confirmDelete(this)" title="Hapus Data Input">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                            </button>
+                        </form>
+                    </td>
+                `;
+            }
+
             tr.innerHTML = `
-                <td style="white-space: nowrap;">${formatTanggalSlash(row.tanggal)}</td>
-                <td style="font-weight: 500;">${row.nama}</td>
-                <td><span class="badge slate">${row.instansi}</span></td>
-                <td>${row.jam_masuk}</td>
-                <td>${row.jam_keluar}</td>
-                <td><span class="badge warn">${formatDurasi(row)}</span></td>
+                <td style="white-space: nowrap;">${escapeHtml(formatTanggalSlash(row.tanggal))}</td>
+                <td style="font-weight: 500;">${escapeHtml(row.nama)}</td>
+                <td><span class="badge slate">${escapeHtml(row.instansi)}</span></td>
+                <td>${escapeHtml(row.jam_masuk)}</td>
+                <td>${escapeHtml(row.jam_keluar)}</td>
+                <td><span class="badge warn">${escapeHtml(formatDurasi(row))}</span></td>
+                ${aksiHtml}
             `;
             tbody.appendChild(tr);
         });

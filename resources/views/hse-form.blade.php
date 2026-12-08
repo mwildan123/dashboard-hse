@@ -19,7 +19,7 @@
                     </div>
                 @endif
 
-                <form action="{{ route('monitoring.store') }}" method="POST" class="space-y-5">
+                <form id="kwh-input-form" action="{{ route('monitoring.store') }}" method="POST" class="space-y-5">
                     @csrf
 
                     <div class="grid gap-5 md:grid-cols-2">
@@ -109,8 +109,12 @@
                         <a href="{{ route('konsumsi-listrik') }}#dashboard-input" class="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-slate-50 min-h-[44px] px-[18px] text-[15px] font-medium text-slate-700 transition-all hover:bg-slate-100 hover:border-slate-400">
                             Lihat Dashboard
                         </a>
-                        <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-gradient-to-br from-[#2563eb] to-[#1e40af] border border-[#2563eb] min-h-[44px] px-[18px] text-[15px] font-medium text-white shadow-[0_3px_8px_rgba(37,99,235,0.35)] transition-all hover:from-[#1e40af] hover:to-[#2563eb] hover:shadow-[0_7px_16px_rgba(37,99,235,0.4)] hover:-translate-y-[1px]">
-                            Simpan
+                        <button type="submit" id="btn-submit-form" class="inline-flex items-center justify-center rounded-lg bg-gradient-to-br from-[#2563eb] to-[#1e40af] border border-[#2563eb] min-h-[44px] px-[18px] text-[15px] font-medium text-white shadow-[0_3px_8px_rgba(37,99,235,0.35)] transition-all hover:from-[#1e40af] hover:to-[#2563eb] hover:shadow-[0_7px_16px_rgba(37,99,235,0.4)] hover:-translate-y-[1px]">
+                            <svg id="btn-spinner" class="hidden mr-2 h-4 w-4 animate-spin text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                            </svg>
+                            <span id="btn-text">Simpan</span>
                         </button>
                     </div>
                 </form>
@@ -140,6 +144,35 @@
             if (wattInput) {
                 wattInput.addEventListener('input', syncKwFromWatt);
             }
+
+            const kwhForm = document.getElementById('kwh-input-form');
+            const submitBtn = document.getElementById('btn-submit-form');
+            const spinnerIcon = document.getElementById('btn-spinner');
+            const submitText = document.getElementById('btn-text');
+
+            function resetSubmitState() {
+                if (!submitBtn) return;
+                submitBtn.dataset.submitting = '0';
+                submitBtn.disabled = false;
+                submitBtn.classList.remove('opacity-80', 'cursor-wait');
+                if (spinnerIcon) spinnerIcon.classList.add('hidden');
+                if (submitText) submitText.textContent = 'Simpan';
+            }
+
+            if (kwhForm && submitBtn) {
+                kwhForm.addEventListener('submit', function(e) {
+                    if (submitBtn.dataset.submitting === '1') {
+                        e.preventDefault();
+                        return;
+                    }
+                    submitBtn.dataset.submitting = '1';
+                    submitBtn.disabled = true;
+                    submitBtn.classList.add('opacity-80', 'cursor-wait');
+                    if (spinnerIcon) spinnerIcon.classList.remove('hidden');
+                    if (submitText) submitText.textContent = 'Menyimpan...';
+                });
+            }
+            window.addEventListener('pageshow', resetSubmitState);
         </script>
     </body>
 </html>

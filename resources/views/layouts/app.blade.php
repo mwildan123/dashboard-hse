@@ -341,6 +341,11 @@
                 runSpreadsheetSync(false);
             }, 150);
         }
+
+        const flashSuccess = @json(session('success'));
+        if (flashSuccess) {
+            showSyncToast(flashSuccess, 'success', false);
+        }
     });
     </script>
 </body>
