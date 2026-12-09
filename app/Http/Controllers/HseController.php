@@ -2597,6 +2597,30 @@ class HseController extends Controller
         return $deleted;
     }
 
+    private function postToAppsScript(string $appsScriptUrl, array $payload, array $acceptedStatuses, string $logLabel): bool
+    {
+        if ($appsScriptUrl === '') {
+            return false;
+        }
+
+        try {
+            $response = \Illuminate\Support\Facades\Http::timeout(12)
+                ->withOptions(['verify' => false, 'allow_redirects' => true])
+                ->post($appsScriptUrl, $payload);
+
+            if ($response->successful()) {
+                $json = $response->json();
+                if (is_array($json) && in_array($json['status'] ?? '', $acceptedStatuses, true)) {
+                    return true;
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning($logLabel . ' failed: ' . $e->getMessage());
+        }
+
+        return false;
+    }
+
     private function getPermitEntryAppsScriptUrl(): string
     {
         $defaultUrl = 'https://script.google.com/macros/s/AKfycbyLc0TdUnsZ_0Pg9z96uaMNmlZ9Z8kOPxLdG-MaXr75D4F1HWA0gyNgoy9Soc2P28OD/exec';
@@ -2606,31 +2630,18 @@ class HseController extends Controller
 
     private function syncPermitEntryRowToGoogleSheet(array $row): bool
     {
-        $appsScriptUrl = $this->getPermitEntryAppsScriptUrl();
-        if ($appsScriptUrl !== '') {
-            try {
-                $response = \Illuminate\Support\Facades\Http::timeout(12)
-                    ->withOptions(['verify' => false, 'allow_redirects' => true])
-                    ->post($appsScriptUrl, [
-                        'action' => 'append',
-                        'id' => $row['id'] ?? '',
-                        'tanggal' => $row['tanggal'] ?? '',
-                        'nama' => $row['nama'] ?? '',
-                        'instansi' => $row['instansi'] ?? '-',
-                        'jam_masuk' => $row['jam_masuk'] ?? '-',
-                        'jam_keluar' => $row['jam_keluar'] ?? '-',
-                        'durasi' => $row['durasi'] ?? '-',
-                    ]);
-
-                if ($response->successful()) {
-                    $json = $response->json();
-                    if (is_array($json) && ($json['status'] ?? '') === 'ok') {
-                        return true;
-                    }
-                }
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Apps Script PTE append failed: ' . $e->getMessage());
-            }
+        $sent = $this->postToAppsScript($this->getPermitEntryAppsScriptUrl(), [
+            'action' => 'append',
+            'id' => $row['id'] ?? '',
+            'tanggal' => $row['tanggal'] ?? '',
+            'nama' => $row['nama'] ?? '',
+            'instansi' => $row['instansi'] ?? '-',
+            'jam_masuk' => $row['jam_masuk'] ?? '-',
+            'jam_keluar' => $row['jam_keluar'] ?? '-',
+            'durasi' => $row['durasi'] ?? '-',
+        ], ['ok'], 'Apps Script PTE append');
+        if ($sent) {
+            return true;
         }
 
         // Fallback via Google Service Account API (jika sheet di-share Editor ke service account)
@@ -2676,28 +2687,15 @@ class HseController extends Controller
 
     private function deletePermitEntryRowFromGoogleSheet(string $id, ?array $rowContext = null): bool
     {
-        $appsScriptUrl = $this->getPermitEntryAppsScriptUrl();
-        if ($appsScriptUrl !== '') {
-            try {
-                $response = \Illuminate\Support\Facades\Http::timeout(12)
-                    ->withOptions(['verify' => false, 'allow_redirects' => true])
-                    ->post($appsScriptUrl, [
-                        'action' => 'delete',
-                        'id' => $id,
-                        'tanggal' => $rowContext['tanggal'] ?? '',
-                        'nama' => $rowContext['nama'] ?? '',
-                        'jam_masuk' => $rowContext['jam_masuk'] ?? '',
-                    ]);
-
-                if ($response->successful()) {
-                    $json = $response->json();
-                    if (is_array($json) && in_array($json['status'] ?? '', ['ok', 'deleted', 'not_found'], true)) {
-                        return true;
-                    }
-                }
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Apps Script PTE delete failed: ' . $e->getMessage());
-            }
+        $deleted = $this->postToAppsScript($this->getPermitEntryAppsScriptUrl(), [
+            'action' => 'delete',
+            'id' => $id,
+            'tanggal' => $rowContext['tanggal'] ?? '',
+            'nama' => $rowContext['nama'] ?? '',
+            'jam_masuk' => $rowContext['jam_masuk'] ?? '',
+        ], ['ok', 'deleted', 'not_found'], 'Apps Script PTE delete');
+        if ($deleted) {
+            return true;
         }
 
         $sheetId = $this->getPermitEntryInputSheetId();
@@ -2949,10 +2947,78 @@ class HseController extends Controller
         return (string) env('PERMIT_WORK_CSV_URL', $defaultUrl);
     }
 
+    private function permitWorkInputCacheFile(): string
+    {
+        return storage_path('app/permit_work_sheet_cache.json');
+    }
+
+    private function getPermitWorkInputCache(bool $allowStale = false): ?array
+    {
+        $cacheFile = $this->permitWorkInputCacheFile();
+        if (! file_exists($cacheFile)) {
+            return null;
+        }
+
+        $content = json_decode((string) file_get_contents($cacheFile), true);
+        if (! is_array($content) || ! isset($content['data']) || ! is_array($content['data'])) {
+            return null;
+        }
+
+        if (! $allowStale && (! isset($content['expires_at']) || time() > $content['expires_at'])) {
+            return null;
+        }
+
+        return $content['data'];
+    }
+
+    private function isPermitWorkInputCacheFresh(): bool
+    {
+        $cacheFile = $this->permitWorkInputCacheFile();
+        if (! file_exists($cacheFile)) {
+            return false;
+        }
+        $content = json_decode((string) file_get_contents($cacheFile), true);
+        return is_array($content) && isset($content['expires_at']) && time() <= $content['expires_at'] && ! empty($content['data']);
+    }
+
+    private function setPermitWorkInputCache(array $data): void
+    {
+        $directory = dirname($this->permitWorkInputCacheFile());
+        if (! is_dir($directory)) {
+            mkdir($directory, 0777, true);
+        }
+
+        file_put_contents($this->permitWorkInputCacheFile(), json_encode([
+            'expires_at' => time() + self::CACHE_FRESH_TTL,
+            'cached_at' => now()->format('Y-m-d H:i:s'),
+            'data' => $data,
+        ], JSON_UNESCAPED_SLASHES));
+    }
+
+    private function getPermitWorkInputSheetId(): string
+    {
+        $id = trim((string) env('PERMIT_WORK_INPUT_SHEET_ID', ''));
+        return $id !== '' ? $id : '1ct1KLVYjl_LnpnEkZjXvrnsE1u2jwqr-KNlEDewWizE';
+    }
+
+    private function getPermitWorkInputCsvUrl(): string
+    {
+        $defaultUrl = 'https://docs.google.com/spreadsheets/d/1ct1KLVYjl_LnpnEkZjXvrnsE1u2jwqr-KNlEDewWizE/export?format=csv';
+        $url = trim((string) env('PERMIT_WORK_INPUT_CSV_URL', ''));
+        return $url !== '' ? $url : $defaultUrl;
+    }
+
+    private function getPermitWorkAppsScriptUrl(): string
+    {
+        $defaultUrl = 'https://script.google.com/macros/s/AKfycbwuoCsid7zAbEhgmvCOcTosiLOXhurcsmlNDmX6hYUDqE5Zcu_4iOSOtiMmcxsMwiud/exec';
+        $url = trim((string) env('PERMIT_WORK_APPS_SCRIPT_URL', ''));
+        return $url !== '' ? $url : $defaultUrl;
+    }
+
     /**
      * Parse raw CSV data into structured Permit to Work records
      */
-    private function parsePermitWorkCsvContent(string $csvData): array
+    private function parsePermitWorkCsvContent(string $csvData, bool $tagAsForm = false): array
     {
         $stream = fopen('php://memory', 'r+');
         fwrite($stream, $csvData);
@@ -2969,13 +3035,14 @@ class HseController extends Controller
 
         $records = [];
         while (($row = fgetcsv($stream)) !== false) {
+            $rawColId = $tagAsForm ? trim((string) ($row[8] ?? '')) : '';
             if (count($row) < count($normHeaders)) {
                 $row = array_pad($row, count($normHeaders), '');
             }
             $dataRow = array_combine($normHeaders, array_slice($row, 0, count($normHeaders)));
 
             // 1. Nama Pemohon
-            $nama = trim($dataRow['nama_lengkap_anda'] ?? ($dataRow['nama'] ?? ($dataRow['nama_pemohon'] ?? ($dataRow['pemohon'] ?? ($dataRow['name'] ?? '')))));
+            $nama = trim($dataRow['nama_lengkap_anda'] ?? ($dataRow['nama_pemohon'] ?? ($dataRow['nama'] ?? ($dataRow['pemohon'] ?? ($dataRow['name'] ?? '')))));
             if (empty($nama)) {
                 continue;
             }
@@ -2984,11 +3051,15 @@ class HseController extends Controller
             $rawTgl = trim($dataRow['tanggal_pelaksanaan_aktivitas'] ?? ($dataRow['tanggal'] ?? ($dataRow['tanggal_pekerjaan'] ?? ($dataRow['start_time'] ?? ($dataRow['completion_time'] ?? '')))));
             $formattedDate = '';
             if (preg_match('/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/', $rawTgl, $m)) {
-                $month = (int) $m[1];
-                $day = (int) $m[2];
+                $p0 = (int) $m[1];
+                $p1 = (int) $m[2];
                 $year = (int) $m[3];
                 if ($year < 100) $year += 2000;
-                $formattedDate = sprintf('%04d-%02d-%02d', $year, $month, $day);
+                if ($p0 > 12 || ($tagAsForm && $p1 <= 12)) {
+                    $formattedDate = sprintf('%04d-%02d-%02d', $year, $p1, $p0);
+                } else {
+                    $formattedDate = sprintf('%04d-%02d-%02d', $year, $p0, $p1);
+                }
             } elseif (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})/', $rawTgl, $m)) {
                 $formattedDate = sprintf('%04d-%02d-%02d', $m[1], $m[2], $m[3]);
             }
@@ -3027,14 +3098,22 @@ class HseController extends Controller
             // 6. Deskripsi, Lokasi, Waktu, Jumlah Pekerja
             $deskripsi = trim($dataRow['deskripsi_pekerjaan'] ?? ($dataRow['deskripsi'] ?? ''));
             $area = trim($dataRow['area_lokasi_pekerjaan'] ?? ($dataRow['area'] ?? ($dataRow['lokasi'] ?? '')));
-            $areaSpesifik = trim($dataRow['lokasi_area_spesifik_contoh_mesin_ar1_warehouse_faraday_loading_bay_logistik_dsb'] ?? ($dataRow['area_spesifik'] ?? ''));
+            $areaSpesifik = trim($dataRow['lokasi_area_spesifik_contoh_mesin_ar1_warehouse_faraday_loading_bay_logistik_dsb'] ?? ($dataRow['area_spesifik'] ?? ($dataRow['lokasi_spesifik'] ?? '')));
             $lokasiParts = array_filter([trim($area, '; '), trim($areaSpesifik, '; ')]);
             $lokasi = implode(' - ', $lokasiParts);
             $waktu = trim($dataRow['waktu_pelaksanaan_aktivitas_contoh_08_00'] ?? ($dataRow['waktu'] ?? ''));
-            $jumlahPekerja = trim($dataRow['berapa_orang_pekerja_yang_akan_terlibat'] ?? ($dataRow['jumlah_pekerja'] ?? ''));
+            $jumlahPekerja = trim($dataRow['berapa_orang_pekerja_yang_akan_terlibat'] ?? ($dataRow['jumlah_yang_bekerja'] ?? ($dataRow['jumlah_pekerja'] ?? '')));
 
-            $records[] = [
-                'id' => trim($dataRow['id'] ?? (string)(count($records) + 1)),
+            $rowId = $tagAsForm
+                ? ($rawColId !== '' ? $rawColId : trim((string) ($dataRow['id'] ?? '')))
+                : trim((string) ($dataRow['id'] ?? (string) (count($records) + 1)));
+
+            if ($tagAsForm && $rowId === '') {
+                $rowId = 'ptw_sheet_' . md5($formattedDate . '|' . strtolower($nama) . '|' . strtolower($pekerjaan) . '|' . strtolower($deskripsi));
+            }
+
+            $item = [
+                'id' => $rowId,
                 'tanggal' => $formattedDate,
                 'nama' => $nama,
                 'instansi' => $instansi,
@@ -3046,6 +3125,13 @@ class HseController extends Controller
                 'jumlah_pekerja' => $jumlahPekerja,
                 'status' => 'Aktif',
             ];
+
+            if ($tagAsForm) {
+                $item['_source'] = 'form';
+                $item['_delete_key'] = $rowId;
+            }
+
+            $records[] = $item;
         }
         fclose($stream);
 
@@ -3058,6 +3144,136 @@ class HseController extends Controller
         });
 
         return $records;
+    }
+
+    private function readPermitWorkInputFromGoogle(bool $allowStale = false): array
+    {
+        $cached = $this->getPermitWorkInputCache($allowStale);
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        $csvUrl = $this->getPermitWorkInputCsvUrl();
+        if (empty($csvUrl)) {
+            return [];
+        }
+
+        try {
+            $response = \Illuminate\Support\Facades\Http::timeout(25)->withOptions(['verify' => false])->get($csvUrl);
+            if ($response->successful()) {
+                $csvData = trim($response->body());
+                if ($csvData !== '') {
+                    $records = $this->parsePermitWorkCsvContent($csvData, true);
+                    $this->setPermitWorkInputCache($records);
+                    return $records;
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Google CSV Permit Work Input fetch failed: ' . $e->getMessage());
+        }
+
+        return $this->getPermitWorkInputCache(true) ?? [];
+    }
+
+    private function syncPermitWorkRowToGoogleSheet(array $row): bool
+    {
+        $sent = $this->postToAppsScript($this->getPermitWorkAppsScriptUrl(), [
+            'action' => 'append',
+            'id' => $row['id'] ?? '',
+            'tanggal' => $row['tanggal'] ?? '',
+            'nama' => $row['nama'] ?? '',
+            'jumlah_pekerja' => $row['jumlah_pekerja'] ?? '-',
+            'instansi' => $row['instansi'] ?? '-',
+            'sebagai' => $row['sebagai'] ?? 'Kontraktor',
+            'jenis_pekerjaan' => $row['jenis_pekerjaan'] ?? 'General Safety',
+            'deskripsi' => $row['deskripsi'] ?? '-',
+            'lokasi' => $row['lokasi'] ?? '-',
+        ], ['ok'], 'Apps Script PTW append');
+        if ($sent) {
+            return true;
+        }
+
+        $sheetId = $this->getPermitWorkInputSheetId();
+        $credFile = (string) config('google.service.file');
+        if ($sheetId !== '' && config('google.service.enable') && $credFile !== '' && file_exists($credFile)) {
+            try {
+                $spreadsheet = \Revolution\Google\Sheets\Facades\Sheets::spreadsheet($sheetId);
+                $sheetsList = $spreadsheet->sheetList();
+                $sheetName = ! empty($sheetsList) ? reset($sheetsList) : 'Sheet1';
+                $existing = $spreadsheet->sheet($sheetName)->get()->toArray();
+
+                $targetRow = max(2, count($existing) + 1);
+                for ($i = 1; $i < count($existing); $i++) {
+                    if (trim((string) ($existing[$i][0] ?? '')) === '' && trim((string) ($existing[$i][1] ?? '')) === '') {
+                        $targetRow = $i + 1;
+                        break;
+                    }
+                }
+
+                $spreadsheet->sheet($sheetName)
+                    ->range('A' . $targetRow . ':I' . $targetRow)
+                    ->update([[
+                        $row['tanggal'] ?? '',
+                        $row['nama'] ?? '',
+                        $row['jumlah_pekerja'] ?? '-',
+                        $row['instansi'] ?? '-',
+                        $row['sebagai'] ?? 'Kontraktor',
+                        $row['jenis_pekerjaan'] ?? 'General Safety',
+                        $row['deskripsi'] ?? '-',
+                        $row['lokasi'] ?? '-',
+                        $row['id'] ?? '',
+                    ]]);
+
+                return true;
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::info('Google Service Account PTW write skipped: ' . $e->getMessage());
+            }
+        }
+
+        return false;
+    }
+
+    private function deletePermitWorkRowFromGoogleSheet(string $id, ?array $rowContext = null): bool
+    {
+        $sent = $this->postToAppsScript($this->getPermitWorkAppsScriptUrl(), [
+            'action' => 'delete',
+            'id' => $id,
+            'tanggal' => $rowContext['tanggal'] ?? '',
+            'nama' => $rowContext['nama'] ?? '',
+            'deskripsi' => $rowContext['deskripsi'] ?? '',
+        ], ['ok', 'deleted', 'not_found'], 'Apps Script PTW delete');
+        if ($sent) {
+            return true;
+        }
+
+        $sheetId = $this->getPermitWorkInputSheetId();
+        $credFile = (string) config('google.service.file');
+        if ($sheetId !== '' && config('google.service.enable') && $credFile !== '' && file_exists($credFile)) {
+            try {
+                $spreadsheet = \Revolution\Google\Sheets\Facades\Sheets::spreadsheet($sheetId);
+                $sheetsList = $spreadsheet->sheetList();
+                $sheetName = ! empty($sheetsList) ? reset($sheetsList) : 'Sheet1';
+                $rows = $spreadsheet->sheet($sheetName)->get()->toArray();
+
+                for ($i = 1; $i < count($rows); $i++) {
+                    $rowId = trim((string) ($rows[$i][8] ?? ''));
+                    $matchById = $rowId !== '' && $rowId === $id;
+                    $matchByContent = $rowContext !== null
+                        && trim((string) ($rows[$i][1] ?? '')) === trim((string) ($rowContext['nama'] ?? ''))
+                        && trim((string) ($rows[$i][6] ?? '')) === trim((string) ($rowContext['deskripsi'] ?? ''));
+
+                    if ($matchById || $matchByContent) {
+                        $rowNum = $i + 1;
+                        $spreadsheet->sheet($sheetName)->range('A' . $rowNum . ':I' . $rowNum)->update([['', '', '', '', '', '', '', '', '']]);
+                        return true;
+                    }
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::info('Google Service Account PTW delete skipped: ' . $e->getMessage());
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -3174,13 +3390,33 @@ class HseController extends Controller
     private function getMergedPermitWorkData(bool $allowStale = true): array
     {
         $googleData = $this->readPermitWorkData($allowStale);
-        $manualInputs = [];
-        foreach (array_values($this->readPermitWorkInputs()) as $idx => $item) {
-            $item['_source'] = 'form';
-            $item['_delete_key'] = (string) ($item['id'] ?? ('idx_' . $idx));
-            $manualInputs[] = $item;
+        $sheetInputs = $this->readPermitWorkInputFromGoogle($allowStale);
+
+        $formRows = [];
+        $seenKeys = [];
+
+        foreach ($sheetInputs as $item) {
+            $idKey = (string) ($item['id'] ?? '');
+            $fallbackKey = ($item['tanggal'] ?? '') . '|' . strtolower(trim((string) ($item['nama'] ?? ''))) . '|' . strtolower(trim((string) ($item['deskripsi'] ?? '')));
+            if ($idKey !== '') {
+                $seenKeys[$idKey] = true;
+            }
+            $seenKeys[$fallbackKey] = true;
+            $formRows[] = $item;
         }
-        $merged = array_merge($manualInputs, $googleData);
+
+        foreach (array_values($this->readPermitWorkInputs()) as $idx => $item) {
+            $idKey = (string) ($item['id'] ?? ('idx_' . $idx));
+            $fallbackKey = ($item['tanggal'] ?? '') . '|' . strtolower(trim((string) ($item['nama'] ?? ''))) . '|' . strtolower(trim((string) ($item['deskripsi'] ?? '')));
+            if (isset($seenKeys[$idKey]) || isset($seenKeys[$fallbackKey])) {
+                continue;
+            }
+            $item['_source'] = 'form';
+            $item['_delete_key'] = $idKey;
+            $formRows[] = $item;
+        }
+
+        $merged = array_merge($formRows, $googleData);
 
         usort($merged, function ($a, $b) {
             $tglA = $a['tanggal'] ?? '';
@@ -3208,16 +3444,20 @@ class HseController extends Controller
             'sebagai' => ['required', 'in:Karyawan,Kontraktor'],
             'instansi' => ['required', 'string', 'max:255'],
             'jumlah_pekerja' => ['nullable', 'string', 'max:50'],
-            'area' => ['required', 'string', 'max:255'],
+            'lokasi' => ['required_without:area', 'nullable', 'string', 'max:255'],
+            'area' => ['required_without:lokasi', 'nullable', 'string', 'max:255'],
             'area_spesifik' => ['nullable', 'string', 'max:255'],
             'deskripsi' => ['required', 'string', 'max:1000'],
             'jenis_pekerjaan' => ['required', 'in:General Safety,Working at Height,Hot Work,Confined Space,Flammable Chamber Test,Working Alone'],
         ]);
 
-        $lokasiParts = array_filter([
-            trim((string) $validated['area']),
-            trim((string) ($validated['area_spesifik'] ?? '')),
-        ]);
+        $lokasi = trim((string) ($validated['lokasi'] ?? ''));
+        if ($lokasi === '') {
+            $lokasi = implode(' - ', array_filter([
+                trim((string) ($validated['area'] ?? '')),
+                trim((string) ($validated['area_spesifik'] ?? '')),
+            ]));
+        }
 
         $row = [
             'id' => (string) (int) (microtime(true) * 1000),
@@ -3227,9 +3467,9 @@ class HseController extends Controller
             'sebagai' => trim((string) $validated['sebagai']),
             'jenis_pekerjaan' => trim((string) $validated['jenis_pekerjaan']),
             'deskripsi' => trim((string) $validated['deskripsi']),
-            'lokasi' => implode(' - ', $lokasiParts),
+            'lokasi' => $lokasi !== '' ? $lokasi : '-',
             'waktu' => trim((string) ($validated['waktu'] ?? '')),
-            'jumlah_pekerja' => trim((string) ($validated['jumlah_pekerja'] ?? '')),
+            'jumlah_pekerja' => trim((string) ($validated['jumlah_pekerja'] ?? '')) ?: '-',
             'status' => 'Aktif',
         ];
 
@@ -3243,12 +3483,48 @@ class HseController extends Controller
         array_unshift($inputs, $row);
         file_put_contents($file, json_encode($inputs, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
-        return redirect()->route('permit-work.form')->with('success', 'Data Permit to Work tersimpan! Silakan cek di Dashboard.');
+        $cachedSheet = $this->getPermitWorkInputCache(true) ?? [];
+        $cachedRow = $row;
+        $cachedRow['_source'] = 'form';
+        $cachedRow['_delete_key'] = $row['id'];
+        array_unshift($cachedSheet, $cachedRow);
+        $this->setPermitWorkInputCache($cachedSheet);
+
+        $syncedToSheet = $this->syncPermitWorkRowToGoogleSheet($row);
+        $msg = $syncedToSheet
+            ? 'Data Permit to Work berhasil disimpan & langsung masuk ke Google Sheet!'
+            : 'Data Permit to Work tersimpan di dashboard! (Koneksi tulis ke Google Sheet menunggu Apps Script PTW terpasang).';
+
+        return redirect()->route('permit-work.form')->with('success', $msg);
     }
 
     public function permitWorkDelete(string $id)
     {
+        $rowContext = null;
+        foreach ($this->readPermitWorkInputs() as $item) {
+            if ((string) ($item['id'] ?? '') === $id) {
+                $rowContext = $item;
+                break;
+            }
+        }
+        if ($rowContext === null) {
+            foreach ($this->getPermitWorkInputCache(true) ?? [] as $item) {
+                if ((string) ($item['id'] ?? '') === $id || (string) ($item['_delete_key'] ?? '') === $id) {
+                    $rowContext = $item;
+                    break;
+                }
+            }
+        }
+
         $this->deleteManualInputById($this->permitWorkInputsFile(), $id);
+
+        $cachedSheet = $this->getPermitWorkInputCache(true);
+        if (is_array($cachedSheet)) {
+            $filteredSheet = array_values(array_filter($cachedSheet, fn ($item) => (string) ($item['id'] ?? '') !== $id && (string) ($item['_delete_key'] ?? '') !== $id));
+            $this->setPermitWorkInputCache($filteredSheet);
+        }
+
+        $this->deletePermitWorkRowFromGoogleSheet($id, $rowContext);
 
         return redirect(route('permit-work') . '#h-riwayat-ptw')->with('success', 'Data Permit to Work berhasil dihapus.');
     }
@@ -3275,7 +3551,7 @@ class HseController extends Controller
     public function permitWork(Request $request)
     {
         if ($request->boolean('refresh')) {
-            $this->syncSourcesParallel(['permit_work'], false);
+            $this->syncSourcesParallel(['permit_work', 'permit_work_input'], false);
         }
         $this->shareSyncMeta('ptw');
 
@@ -3298,8 +3574,8 @@ class HseController extends Controller
             'forklift' => ['forklift'],
             'kendaraan' => ['vehicle'],
             'pte' => ['permit_entry', 'permit_entry_input'],
-            'ptw' => ['permit_work'],
-            default => ['records', 'forklift', 'vehicle', 'permit_entry', 'permit_entry_input', 'permit_work'],
+            'ptw' => ['permit_work', 'permit_work_input'],
+            default => ['records', 'forklift', 'vehicle', 'permit_entry', 'permit_entry_input', 'permit_work', 'permit_work_input'],
         };
     }
 
@@ -3312,6 +3588,7 @@ class HseController extends Controller
             'permit_entry' => ! empty($this->getPermitEntryCache(true)),
             'permit_entry_input' => $this->getPermitEntryInputCache(true) !== null,
             'permit_work' => ! empty($this->getPermitWorkCache(true)),
+            'permit_work_input' => $this->getPermitWorkInputCache(true) !== null,
             default => false,
         };
     }
@@ -3325,6 +3602,7 @@ class HseController extends Controller
             'permit_entry' => empty($this->getPermitEntryCsvUrl()) || $this->isPermitEntryCacheFresh(),
             'permit_entry_input' => empty($this->getPermitEntryInputCsvUrl()) || $this->isPermitEntryInputCacheFresh(),
             'permit_work' => $this->isPermitWorkCacheFresh(),
+            'permit_work_input' => empty($this->getPermitWorkInputCsvUrl()) || $this->isPermitWorkInputCacheFresh(),
             default => true,
         };
     }
@@ -3354,6 +3632,7 @@ class HseController extends Controller
             'permit_entry' => md5(json_encode($this->getPermitEntryCache(true) ?? [])),
             'permit_entry_input' => md5(json_encode($this->getPermitEntryInputCache(true) ?? [])),
             'permit_work' => md5(json_encode($this->getPermitWorkCache(true) ?? [])),
+            'permit_work_input' => md5(json_encode($this->getPermitWorkInputCache(true) ?? [])),
             default => '',
         };
     }
@@ -3406,6 +3685,12 @@ class HseController extends Controller
                     $u = $this->getPermitWorkCsvUrl();
                     if ($u !== '') {
                         $poolUrls['permit_work'] = $u;
+                    }
+                    break;
+                case 'permit_work_input':
+                    $u = $this->getPermitWorkInputCsvUrl();
+                    if ($u !== '') {
+                        $poolUrls['permit_work_input'] = $u;
                     }
                     break;
             }
@@ -3514,6 +3799,16 @@ class HseController extends Controller
                                 @file_put_contents(storage_path('app/permit_work.csv'), $csv);
                                 $synced[] = 'permit_work';
                             }
+                        }
+                    }
+                } elseif ($source === 'permit_work_input') {
+                    $resp = $responses['permit_work_input'] ?? null;
+                    if ($resp instanceof Response && $resp->successful()) {
+                        $csv = trim($resp->body());
+                        if ($csv !== '') {
+                            $parsed = $this->parsePermitWorkCsvContent($csv, true);
+                            $this->setPermitWorkInputCache($parsed);
+                            $synced[] = 'permit_work_input';
                         }
                     }
                 }

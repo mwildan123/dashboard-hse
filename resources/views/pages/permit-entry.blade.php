@@ -271,7 +271,7 @@
             if (result.isConfirmed) {
                 Swal.fire({
                     title: 'Menghapus...',
-                    text: 'Menyinkronkan penghapusan ke Google Sheet',
+                    text: 'Mohon tunggu sebentar',
                     allowOutsideClick: false,
                     showConfirmButton: false,
                     backdrop: 'rgba(15, 23, 42, 0.4)',

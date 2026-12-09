@@ -35,72 +35,60 @@
 
                     <div class="grid gap-5 md:grid-cols-2">
                         <div>
-                            <label for="tanggal" class="mb-1 block text-sm font-medium text-slate-700">Tanggal Pelaksanaan</label>
+                            <label for="tanggal" class="mb-1 block text-sm font-medium text-slate-700">Tanggal</label>
                             <input type="date" id="tanggal" name="tanggal" value="{{ old('tanggal', now()->timezone('Asia/Jakarta')->format('Y-m-d')) }}" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
                         </div>
 
                         <div>
-                            <label for="waktu" class="mb-1 block text-sm font-medium text-slate-700">Waktu Pelaksanaan</label>
-                            <input type="text" id="waktu" name="waktu" value="{{ old('waktu', '08:00 - 16:00') }}" placeholder="contoh: 08:00 - 16:00" class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
+                            <label for="nama" class="mb-1 block text-sm font-medium text-slate-700">Nama Pemohon</label>
+                            <input type="text" id="nama" name="nama" value="{{ old('nama') }}" placeholder="contoh: Rudi Hermawan" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
                         </div>
                     </div>
 
                     <div class="grid gap-5 md:grid-cols-2">
                         <div>
-                            <label for="nama" class="mb-1 block text-sm font-medium text-slate-700">Nama Pemohon</label>
-                            <input type="text" id="nama" name="nama" value="{{ old('nama') }}" placeholder="contoh: Rudi Hermawan" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
+                            <label for="jumlah_pekerja" class="mb-1 block text-sm font-medium text-slate-700">Jumlah yang Bekerja</label>
+                            <input type="text" id="jumlah_pekerja" name="jumlah_pekerja" value="{{ old('jumlah_pekerja') }}" placeholder="contoh: 4 orang" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
                         </div>
 
                         <div>
-                            <label for="sebagai" class="mb-1 block text-sm font-medium text-slate-700">Saya Membuat PTW Sebagai</label>
+                            <label for="instansi" class="mb-1 block text-sm font-medium text-slate-700">Nama Instansi</label>
+                            <input type="text" id="instansi" name="instansi" value="{{ old('instansi') }}" placeholder="contoh: PT Prysmian / PT Kyodo Utama Indonesia" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
+                        </div>
+                    </div>
+
+                    <div class="grid gap-5 md:grid-cols-2">
+                        <div>
+                            <label for="sebagai" class="mb-1 block text-sm font-medium text-slate-700">Sebagai</label>
                             <select id="sebagai" name="sebagai" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
                                 <option value="">Pilih status pemohon</option>
-                                <option value="Karyawan" {{ old('sebagai') === 'Karyawan' ? 'selected' : '' }}>Karyawan PCI</option>
-                                <option value="Kontraktor" {{ old('sebagai') === 'Kontraktor' ? 'selected' : '' }}>Kontraktor / Vendor</option>
+                                <option value="Karyawan" {{ old('sebagai') === 'Karyawan' ? 'selected' : '' }}>Karyawan</option>
+                                <option value="Kontraktor" {{ old('sebagai') === 'Kontraktor' ? 'selected' : '' }}>Kontraktor</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label for="jenis_pekerjaan" class="mb-1 block text-sm font-medium text-slate-700">Jenis Pekerjaan</label>
+                            <select id="jenis_pekerjaan" name="jenis_pekerjaan" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
+                                <option value="">Pilih jenis pekerjaan...</option>
+                                <option value="General Safety" {{ old('jenis_pekerjaan') === 'General Safety' ? 'selected' : '' }}>General Safety</option>
+                                <option value="Working at Height" {{ old('jenis_pekerjaan') === 'Working at Height' ? 'selected' : '' }}>Working at Height</option>
+                                <option value="Hot Work" {{ old('jenis_pekerjaan') === 'Hot Work' ? 'selected' : '' }}>Hot Work</option>
+                                <option value="Confined Space" {{ old('jenis_pekerjaan') === 'Confined Space' ? 'selected' : '' }}>Confined Space</option>
+                                <option value="Flammable Chamber Test" {{ old('jenis_pekerjaan') === 'Flammable Chamber Test' ? 'selected' : '' }}>Flammable Chamber Test</option>
+                                <option value="Working Alone" {{ old('jenis_pekerjaan') === 'Working Alone' ? 'selected' : '' }}>Working Alone</option>
                             </select>
                         </div>
                     </div>
 
-                    <div class="grid gap-5 md:grid-cols-2">
-                        <div>
-                            <label for="instansi" class="mb-1 block text-sm font-medium text-slate-700">Nama Instansi / Perusahaan</label>
-                            <input type="text" id="instansi" name="instansi" value="{{ old('instansi') }}" placeholder="contoh: PT Prysmian / PT Kyodo Utama Indonesia" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
-                        </div>
-
-                        <div>
-                            <label for="jumlah_pekerja" class="mb-1 block text-sm font-medium text-slate-700">Jumlah Pekerja Terlibat</label>
-                            <input type="text" id="jumlah_pekerja" name="jumlah_pekerja" value="{{ old('jumlah_pekerja') }}" placeholder="contoh: 4 orang" class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
-                        </div>
-                    </div>
-
-                    <div class="grid gap-5 md:grid-cols-2">
-                        <div>
-                            <label for="area" class="mb-1 block text-sm font-medium text-slate-700">Area / Lokasi Pekerjaan</label>
-                            <input type="text" id="area" name="area" value="{{ old('area') }}" placeholder="contoh: Produksi / Warehouse / Quality" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
-                        </div>
-
-                        <div>
-                            <label for="area_spesifik" class="mb-1 block text-sm font-medium text-slate-700">Lokasi Spesifik</label>
-                            <input type="text" id="area_spesifik" name="area_spesifik" value="{{ old('area_spesifik') }}" placeholder="contoh: Mesin AR1 / Loading Bay / Faraday" class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
-                        </div>
-                    </div>
-
                     <div>
-                        <label for="deskripsi" class="mb-1 block text-sm font-medium text-slate-700">Deskripsi Pekerjaan</label>
+                        <label for="deskripsi" class="mb-1 block text-sm font-medium text-slate-700">Deskripsi</label>
                         <textarea id="deskripsi" name="deskripsi" rows="2" placeholder="Jelaskan aktivitas kerja yang akan dilakukan" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">{{ old('deskripsi') }}</textarea>
                     </div>
 
                     <div>
-                        <label for="jenis_pekerjaan" class="mb-1 block text-sm font-medium text-slate-700">Jenis Pekerjaan (Izin yang Dibutuhkan)</label>
-                        <select id="jenis_pekerjaan" name="jenis_pekerjaan" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
-                            <option value="">Pilih jenis pekerjaan...</option>
-                            <option value="General Safety" {{ old('jenis_pekerjaan') === 'General Safety' ? 'selected' : '' }}>General Safety</option>
-                            <option value="Working at Height" {{ old('jenis_pekerjaan') === 'Working at Height' ? 'selected' : '' }}>Working at Height</option>
-                            <option value="Hot Work" {{ old('jenis_pekerjaan') === 'Hot Work' ? 'selected' : '' }}>Hot Work</option>
-                            <option value="Confined Space" {{ old('jenis_pekerjaan') === 'Confined Space' ? 'selected' : '' }}>Confined Space</option>
-                            <option value="Flammable Chamber Test" {{ old('jenis_pekerjaan') === 'Flammable Chamber Test' ? 'selected' : '' }}>Flammable Chamber Test</option>
-                            <option value="Working Alone" {{ old('jenis_pekerjaan') === 'Working Alone' ? 'selected' : '' }}>Working Alone</option>
-                        </select>
+                        <label for="lokasi" class="mb-1 block text-sm font-medium text-slate-700">Lokasi</label>
+                        <input type="text" id="lokasi" name="lokasi" value="{{ old('lokasi') }}" placeholder="contoh: Produksi - Mesin AR1 / Warehouse - Loading Bay" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
                     </div>
 
                     <div class="flex items-center justify-between gap-3 pt-4">

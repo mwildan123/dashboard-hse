@@ -162,12 +162,14 @@
         <table class="data" id="table-ptw">
             <thead>
                 <tr>
-                    <th style="width: 140px;">TANGGAL</th>
+                    <th style="width: 120px;">TANGGAL</th>
                     <th>NAMA PEMOHON</th>
+                    <th style="width: 130px;">JUMLAH PEKERJA</th>
                     <th>NAMA INSTANSI</th>
-                    <th style="width: 140px;">SEBAGAI</th>
-                    <th style="width: 180px;">JENIS PEKERJAAN</th>
-                    <th>DESKRIPSI &amp; LOKASI</th>
+                    <th style="width: 130px;">SEBAGAI</th>
+                    <th style="width: 170px;">JENIS PEKERJAAN</th>
+                    <th>DESKRIPSI</th>
+                    <th>LOKASI</th>
                     <th class="print-action-col" style="width: 72px; text-align: center;">AKSI</th>
                 </tr>
             </thead>
@@ -291,7 +293,7 @@
         tbody.innerHTML = '';
 
         if (data.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 36px; color: var(--ink-3);">Tidak ada data Permit to Work yang sesuai filter.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 36px; color: var(--ink-3);">Tidak ada data Permit to Work yang sesuai filter.</td></tr>';
             if (pagPtw) pagPtw.refresh();
             return;
         }
@@ -306,9 +308,8 @@
             var safeInstansi = escapeHtml(row.instansi);
             var safeTanggal = escapeHtml(formatTanggalSlash(row.tanggal));
 
-            var deskripsiHtml = safeDeskripsi ? '<div style="font-weight: 500; color: var(--ink);">' + safeDeskripsi + '</div>' : '-';
-            var lokasiHtml = safeLokasi ? '<div style="font-size: 12px; color: var(--ink-3); margin-top: 2px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -1px; margin-right: 3px;"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>' + safeLokasi + '</div>' : '';
-            var workersHtml = safePekerja ? '<div style="font-size: 11.5px; color: var(--ink-3); margin-top: 2px;">Pekerja: ' + safePekerja + '</div>' : '';
+            var deskripsiHtml = safeDeskripsi ? '<span style="font-weight: 500; color: var(--ink);">' + safeDeskripsi + '</span>' : '-';
+            var lokasiHtml = safeLokasi ? '<span style="display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); font-size: 13px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; color: var(--ink-3);"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>' + safeLokasi + '</span>' : '-';
 
             var aksiHtml = '<td class="print-action-col" style="text-align: center; color: #94a3b8; font-size: 12px;" title="Data permanen dari Google Spreadsheet">-</td>';
             if (row._source === 'form' && row._delete_key) {
@@ -332,15 +333,19 @@
                 </td>
                 <td style="font-weight: 600; color: var(--ink);">
                     ${safeNama || '-'}
-                    ${workersHtml}
+                </td>
+                <td style="white-space: nowrap; color: var(--ink-2);">
+                    ${safePekerja || '-'}
                 </td>
                 <td>
                     <span class="badge slate" style="max-width: 220px; white-space: normal; text-align: left; line-height: 1.3;">${safeInstansi || '-'}</span>
                 </td>
                 <td>${getBadgeSebagai(row.sebagai)}</td>
                 <td>${getBadgePekerjaan(row.jenis_pekerjaan)}</td>
-                <td style="min-width: 220px;">
+                <td style="min-width: 190px;">
                     ${deskripsiHtml}
+                </td>
+                <td style="min-width: 170px;">
                     ${lokasiHtml}
                 </td>
                 ${aksiHtml}
