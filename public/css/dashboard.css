@@ -794,9 +794,7 @@ p {
     transform: translateY(-2px);
 }
 
-.btn-primary:hover::after {
-    /* Animation handles shining automatically now */
-}
+/* .btn-primary:hover::after — animation handles shining automatically now */
 
 .btn-primary:active {
     transform: scale(0.98);
@@ -2041,15 +2039,7 @@ table.data td.wrap {
 }
 
 
-/* Row highlight for issues */
-
-table.data tr.row-bad {
-    /* border removed */
-}
-
-table.data tr.row-warn {
-    /* border removed */
-}
+/* Row highlight for issues (row-bad & row-warn borders removed) */
 
 
 /* ---------- Monitoring responsive ---------- */
