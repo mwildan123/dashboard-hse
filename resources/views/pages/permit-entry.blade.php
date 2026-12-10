@@ -136,9 +136,15 @@
 
 <!-- Data Table -->
 <section class="panel">
-    <div class="panel-head">
-        <h2 id="h-riwayat">Riwayat Akses</h2>
-        <p>Detail log kunjungan harian vendor dan kontraktor.</p>
+    <div class="panel-head" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <div>
+            <h2 id="h-riwayat">Riwayat Akses</h2>
+            <p>Detail log kunjungan harian vendor dan kontraktor.</p>
+        </div>
+        <span id="pte-active-pill" class="hse-live-pill" style="display:none;">
+            <span class="hse-live-dot"></span>
+            <span id="pte-active-text"></span>
+        </span>
     </div>
     <div class="table-scroll">
         <table class="data" id="table-permit">
@@ -282,18 +288,48 @@
         });
     }
 
+    function getTodayJakartaYmd() {
+        try {
+            return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+        } catch (e) {
+            return new Date().toISOString().slice(0, 10);
+        }
+    }
+
+    function isVisitorInAreaToday(row, todayYmd) {
+        var jk = String(row.jam_keluar || '').trim();
+        var tgl = String(row.tanggal || '').trim();
+        return (!jk || jk === '-') && tgl === todayYmd;
+    }
+
     function renderTable(data) {
         var tbody = document.getElementById('table-body');
         tbody.innerHTML = '';
+        var todayYmd = getTodayJakartaYmd();
+        var activeTodayCount = 0;
         
         if (data.length === 0) {
             tbody.innerHTML = '<tr><td colspan="7" class="text-center" style="padding:20px; color:#6b7280;">Tidak ada data ditemukan.</td></tr>';
+            var activePillEmpty = document.getElementById('pte-active-pill');
+            if (activePillEmpty) activePillEmpty.style.display = 'none';
             if (pagPermit && typeof pagPermit.refresh === 'function') pagPermit.refresh();
             return;
         }
 
         data.forEach(function(row) {
             var tr = document.createElement('tr');
+            var inAreaToday = isVisitorInAreaToday(row, todayYmd);
+            if (inAreaToday) activeTodayCount++;
+
+            var jamKeluarHtml = inAreaToday
+                ? '<span class="badge good" style="display:inline-flex;align-items:center;gap:6px;"><span class="hse-live-dot"></span>Di Area</span>'
+                : escapeHtml(row.jam_keluar);
+
+            var durasiText = formatDurasi(row);
+            var durasiHtml = (durasiText === '-')
+                ? '<span style="color: var(--ink-3);">-</span>'
+                : '<span class="badge warn">' + escapeHtml(durasiText) + '</span>';
+
             var aksiHtml = '<td class="print-action-col" style="text-align: center; color: #94a3b8; font-size: 12px;" title="Data permanen dari Google Spreadsheet">-</td>';
             if (row._source === 'form' && row._delete_key) {
                 var actionUrl = pteDeleteBaseUrl + '/' + encodeURIComponent(row._delete_key);
@@ -315,12 +351,23 @@
                 <td style="font-weight: 500;">${escapeHtml(row.nama)}</td>
                 <td><span class="badge slate">${escapeHtml(row.instansi)}</span></td>
                 <td>${escapeHtml(row.jam_masuk)}</td>
-                <td>${escapeHtml(row.jam_keluar)}</td>
-                <td><span class="badge warn">${escapeHtml(formatDurasi(row))}</span></td>
+                <td>${jamKeluarHtml}</td>
+                <td>${durasiHtml}</td>
                 ${aksiHtml}
             `;
             tbody.appendChild(tr);
         });
+
+        var activePill = document.getElementById('pte-active-pill');
+        var activeText = document.getElementById('pte-active-text');
+        if (activePill && activeText) {
+            if (activeTodayCount > 0) {
+                activeText.textContent = activeTodayCount + ' pengunjung di area hari ini';
+                activePill.style.display = 'inline-flex';
+            } else {
+                activePill.style.display = 'none';
+            }
+        }
         
         if (typeof window.initTablePagination === 'function') {
             if (pagPermit) {

@@ -9,7 +9,8 @@
     </head>
     <body class="bg-slate-100 text-slate-800 antialiased">
         <div class="mx-auto max-w-3xl px-4 py-12">
-            <div class="rounded-2xl bg-white p-6 shadow-lg ring-1 ring-slate-200 md:p-8">
+            <div class="relative overflow-hidden rounded-2xl bg-white p-6 shadow-lg ring-1 ring-slate-200 md:p-8">
+                <div class="absolute inset-x-0 top-0 h-1.5" style="background: linear-gradient(90deg, #10b981, #06b6d4 50%, #2563eb);" aria-hidden="true"></div>
                 <div class="mb-6">
                     <h1 class="mt-2 text-3xl font-bold text-slate-900">Input Data Permit to Work</h1>
                     <p class="mt-1 text-sm text-slate-500">Formulir pengajuan izin kerja keselamatan (PTW) untuk Karyawan dan Kontraktor.</p>

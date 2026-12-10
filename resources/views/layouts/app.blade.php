@@ -232,7 +232,31 @@
         @yield('content')
     </main>
 
-    
+    <footer class="hse-site-footer">
+        <div class="hse-site-footer-left">
+            <span class="hse-live-pill"><span class="hse-live-dot"></span> Live</span>
+            <span><strong>HSE Monitoring System</strong> &bull; Health, Safety &amp; Environment</span>
+        </div>
+        <div>
+            Sinkron terakhir: <strong id="footer-sync-time">{{ now()->timezone('Asia/Jakarta')->format('d/m/Y, H:i') }} WIB</strong>
+        </div>
+    </footer>
+
+    <div class="hse-lightbox" id="hse-lightbox" role="dialog" aria-modal="true" aria-labelledby="hse-lightbox-title">
+        <div class="hse-lightbox-card">
+            <div class="hse-lightbox-head">
+                <span class="hse-lightbox-title" id="hse-lightbox-title">Preview Foto</span>
+                <div class="hse-lightbox-actions">
+                    <a href="#" id="hse-lightbox-ext" class="hse-lightbox-ext" target="_blank" rel="noopener noreferrer">Buka Asli &#8599;</a>
+                    <button type="button" id="hse-lightbox-close" class="hse-lightbox-close" aria-label="Tutup preview">&times;</button>
+                </div>
+            </div>
+            <div class="hse-lightbox-body">
+                <img src="" alt="Preview Foto" id="hse-lightbox-img" class="hse-lightbox-img">
+                <span id="hse-lightbox-loading" class="hse-lightbox-loading" hidden>Memuat HD...</span>
+            </div>
+        </div>
+    </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -360,6 +384,10 @@
                 .then(function(res) { return res.ok ? res.json() : null; })
                 .then(function(data) {
                     if (!data) return;
+                    const footerSync = document.getElementById('footer-sync-time');
+                    if (footerSync && data.synced_at) {
+                        footerSync.textContent = data.synced_at;
+                    }
                     if (force) {
                         if (data.changed) {
                             showSyncToast('Data diperbarui dari Spreadsheet, memuat ulang...', 'success', false);
@@ -444,6 +472,89 @@
                 syncThemeUi();
             });
         }
+
+        // Global photo lightbox for all .img-thumbnail links
+        const lb = document.getElementById('hse-lightbox');
+        const lbImg = document.getElementById('hse-lightbox-img');
+        const lbTitle = document.getElementById('hse-lightbox-title');
+        const lbExt = document.getElementById('hse-lightbox-ext');
+        const lbClose = document.getElementById('hse-lightbox-close');
+        const lbLoading = document.getElementById('hse-lightbox-loading');
+        let lbToken = 0;
+
+        function resolveLightboxUrl(href, thumbSrc) {
+            if (href) {
+                const m1 = href.match(/id=([^&]+)/);
+                if (m1) return 'https://lh3.googleusercontent.com/d/' + m1[1] + '=w1600';
+                const m2 = href.match(/file\/d\/([^\/]+)/);
+                if (m2) return 'https://lh3.googleusercontent.com/d/' + m2[1] + '=w1600';
+            }
+            return thumbSrc || href || '';
+        }
+
+        function closeLightbox() {
+            if (!lb) return;
+            lbToken++;
+            lb.classList.remove('is-open');
+            document.body.style.overflow = '';
+            if (lbLoading) lbLoading.hidden = true;
+            if (lbImg) {
+                lbImg.onload = null;
+                lbImg.onerror = null;
+                lbImg.removeAttribute('src');
+            }
+        }
+
+        document.addEventListener('click', function(e) {
+            const thumb = e.target.closest ? e.target.closest('.img-thumbnail') : null;
+            if (!thumb || !lb || !lbImg) return;
+            const anchor = thumb.closest('a[href]');
+            const origHref = anchor ? anchor.getAttribute('href') : thumb.getAttribute('src');
+            if (!origHref) return;
+
+            e.preventDefault();
+            const currentToken = ++lbToken;
+            const titleText = (anchor && anchor.getAttribute('title')) || thumb.getAttribute('alt') || 'Preview Foto';
+            if (lbTitle) lbTitle.textContent = titleText;
+            if (lbExt) lbExt.setAttribute('href', origHref);
+
+            const thumbSrc = thumb.getAttribute('src') || '';
+            const hdUrl = resolveLightboxUrl(origHref, thumbSrc);
+
+            // Tampilkan thumbnail yang sudah ter-cache secara instan (0 ms delay)
+            lbImg.src = thumbSrc || hdUrl;
+            lb.classList.add('is-open');
+            document.body.style.overflow = 'hidden';
+
+            if (hdUrl && hdUrl !== thumbSrc) {
+                if (lbLoading) lbLoading.hidden = false;
+                const preloader = new Image();
+                preloader.onload = function() {
+                    if (currentToken !== lbToken) return;
+                    lbImg.src = hdUrl;
+                    if (lbLoading) lbLoading.hidden = true;
+                };
+                preloader.onerror = function() {
+                    if (currentToken !== lbToken) return;
+                    if (lbLoading) lbLoading.hidden = true;
+                };
+                preloader.src = hdUrl;
+            } else if (lbLoading) {
+                lbLoading.hidden = true;
+            }
+        });
+
+        if (lbClose) lbClose.addEventListener('click', closeLightbox);
+        if (lb) {
+            lb.addEventListener('click', function(e) {
+                if (e.target === lb) closeLightbox();
+            });
+        }
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape' && lb && lb.classList.contains('is-open')) {
+                closeLightbox();
+            }
+        });
     });
     </script>
 </body>
