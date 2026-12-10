@@ -9,6 +9,16 @@
 
     <title>@yield('title', 'Dashboard HSE') - Dashboard HSE</title>
 
+    <script>
+        (function() {
+            try {
+                if (localStorage.getItem('hse_theme') === 'dark') {
+                    document.documentElement.classList.add('dark');
+                }
+            } catch (e) {}
+        })();
+    </script>
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -47,8 +57,40 @@
             background: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(6, 182, 212, 0.2) 50%, rgba(0, 136, 255, 0.24));
             box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.28);
         }
-        .btn-sync-header {
+        .header-actions {
             margin-left: auto;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+        .btn-theme-header {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            height: 32px;
+            padding: 0 10px;
+            border-radius: 99px;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            background: rgba(255, 255, 255, 0.08);
+            color: #e6f2ff;
+            font-size: 12.5px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+            flex-shrink: 0;
+        }
+        .btn-theme-header:hover {
+            background: rgba(255, 255, 255, 0.18);
+            color: #ffffff;
+            border-color: rgba(148, 163, 184, 0.65);
+        }
+        .btn-theme-header .icon-sun { display: none; }
+        .btn-theme-header .icon-moon { display: block; }
+        html.dark .btn-theme-header .icon-sun { display: block; color: #fbbf24; }
+        html.dark .btn-theme-header .icon-moon { display: none; }
+        .btn-sync-header {
             display: inline-flex;
             align-items: center;
             gap: 6px;
@@ -72,11 +114,12 @@
         .btn-sync-header.is-syncing svg {
             animation: hse-spin 0.9s linear infinite;
         }
-        .btn-sync-label {
+        .btn-sync-label,
+        .btn-theme-label {
             display: none;
         }
         @media (min-width: 860px) {
-            .btn-sync-header {
+            .header-actions {
                 margin-left: 8px;
             }
             .btn-sync-label {
@@ -88,7 +131,7 @@
             to { transform: rotate(360deg); }
         }
         @media print {
-            #nav-progress-bar, .btn-sync-header, .site-header::after { display: none !important; }
+            #nav-progress-bar, .header-actions, .btn-sync-header, .btn-theme-header, .site-header::after { display: none !important; }
         }
     </style>
 </head>
@@ -120,21 +163,32 @@
                 <a href="{{ route('permit-work') }}" class="{{ request()->routeIs('permit-work') ? 'is-active' : '' }}">Permit to Work</a>
             </nav>
 
-            @if(isset($syncScope))
-            <button type="button" id="btn-sync-now" class="btn-sync-header" title="Sinkronkan data terbaru dari Google Spreadsheet">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="url(#prysmianSyncGrad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <defs>
-                        <linearGradient id="prysmianSyncGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                            <stop offset="0%" stop-color="#34d399"/>
-                            <stop offset="50%" stop-color="#22d3ee"/>
-                            <stop offset="100%" stop-color="#38bdf8"/>
-                        </linearGradient>
-                    </defs>
-                    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>
-                </svg>
-                <span class="btn-sync-label">Sync</span>
-            </button>
-            @endif
+            <div class="header-actions">
+                <button type="button" id="btn-theme-toggle" class="btn-theme-header" title="Aktifkan Mode Gelap" aria-label="Ganti Mode Gelap / Terang">
+                    <svg class="icon-moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+                    </svg>
+                    <svg class="icon-sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="4"/>
+                        <path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+                    </svg>
+                </button>
+                @if(isset($syncScope))
+                <button type="button" id="btn-sync-now" class="btn-sync-header" title="Sinkronkan data terbaru dari Google Spreadsheet">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="url(#prysmianSyncGrad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <defs>
+                            <linearGradient id="prysmianSyncGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                                <stop offset="0%" stop-color="#34d399"/>
+                                <stop offset="50%" stop-color="#22d3ee"/>
+                                <stop offset="100%" stop-color="#38bdf8"/>
+                            </linearGradient>
+                        </defs>
+                        <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>
+                    </svg>
+                    <span class="btn-sync-label">Sync</span>
+                </button>
+                @endif
+            </div>
         </div>
     </header>
 
@@ -345,6 +399,50 @@
         const flashSuccess = @json(session('success'));
         if (flashSuccess) {
             showSyncToast(flashSuccess, 'success', false);
+        }
+
+        // Theme (Dark / Light Mode) toggle
+        const themeBtn = document.getElementById('btn-theme-toggle');
+        const themeMeta = document.querySelector('meta[name="theme-color"]');
+
+        function syncThemeUi() {
+            const isDark = document.documentElement.classList.contains('dark');
+            if (themeBtn) {
+                themeBtn.title = isDark ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Gelap';
+                themeBtn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+            }
+            if (themeMeta) {
+                themeMeta.setAttribute('content', isDark ? '#08111e' : '#ffffff');
+            }
+            if (window.Chart) {
+                window.Chart.defaults.color = isDark ? '#b8c7dc' : '#44566F';
+                window.Chart.defaults.borderColor = isDark ? 'rgba(148, 163, 184, 0.14)' : '#f1f5f9';
+                if (window.Chart.instances) {
+                    Object.values(window.Chart.instances).forEach(function(chart) {
+                        try {
+                            if (chart.options && chart.options.scales) {
+                                Object.values(chart.options.scales).forEach(function(sc) {
+                                    if (sc.ticks) sc.ticks.color = isDark ? '#b8c7dc' : '#44566F';
+                                    if (sc.grid) sc.grid.color = isDark ? 'rgba(148, 163, 184, 0.14)' : '#f1f5f9';
+                                });
+                            }
+                            chart.update('none');
+                        } catch (e) {}
+                    });
+                }
+            }
+        }
+
+        syncThemeUi();
+
+        if (themeBtn) {
+            themeBtn.addEventListener('click', function() {
+                const isDark = document.documentElement.classList.toggle('dark');
+                try {
+                    localStorage.setItem('hse_theme', isDark ? 'dark' : 'light');
+                } catch (e) {}
+                syncThemeUi();
+            });
         }
     });
     </script>

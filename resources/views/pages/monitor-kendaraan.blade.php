@@ -74,17 +74,17 @@
         gap: 8px;
         padding: 8px 10px;
         border-radius: 10px;
-        background: #f8fafc;
-        border: 1px solid #edf2f7;
+        background: var(--sunken);
+        border: 1px solid var(--line-soft);
         font-size: 0.92rem;
     }
     .person-list li span {
-        color: #4b5563;
+        color: var(--ink-3);
         font-size: 0.78rem;
     }
     .person-list .empty {
         justify-content: center;
-        color: #6b7280;
+        color: var(--ink-3);
         font-style: italic;
     }
 </style>

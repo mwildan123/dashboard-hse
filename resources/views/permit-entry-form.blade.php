@@ -5,6 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>Input Data Permit to Entry</title>
         <script src="https://cdn.tailwindcss.com"></script>
+        @include('partials.form-dark-mode')
     </head>
     <body class="bg-slate-100 text-slate-800 antialiased">
         <div class="mx-auto max-w-3xl px-4 py-12">
