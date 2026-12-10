@@ -50,13 +50,19 @@
     }
     @media (min-width: 860px) {
         .filter-bar.filter-ptw-responsive {
-            grid-template-columns: 155px 155px 210px minmax(200px, 1fr) auto;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
         }
         .filter-bar.filter-ptw-responsive .field-kategori,
+        .filter-bar.filter-ptw-responsive .field-jsa,
         .filter-bar.filter-ptw-responsive .field-cari,
         .filter-bar.filter-ptw-responsive .field-btn {
             grid-column: auto;
             justify-content: auto;
+        }
+    }
+    @media (min-width: 1120px) {
+        .filter-bar.filter-ptw-responsive {
+            grid-template-columns: 145px 145px 185px 175px minmax(180px, 1fr) auto;
         }
     }
 </style>
@@ -110,6 +116,14 @@
                     <option value="Confined Space">Confined Space</option>
                     <option value="Flammable Chamber Test">Flammable Chamber Test</option>
                     <option value="Working Alone">Working Alone</option>
+                </select>
+            </div>
+            <div class="field field-jsa">
+                <label class="label" for="f_status_jsa">Foto JSA</label>
+                <select class="select" id="f_status_jsa">
+                    <option value="">Semua Status</option>
+                    <option value="ada">Sudah Upload JSA</option>
+                    <option value="tidak">Belum Upload JSA</option>
                 </select>
             </div>
             <div class="field field-cari">
@@ -170,6 +184,7 @@
                     <th style="width: 170px;">JENIS PEKERJAAN</th>
                     <th>DESKRIPSI</th>
                     <th>LOKASI</th>
+                    <th style="width: 100px; text-align: center;">FOTO JSA</th>
                     <th class="print-action-col" style="width: 72px; text-align: center;">AKSI</th>
                 </tr>
             </thead>
@@ -257,6 +272,7 @@
         start: '',
         end: '',
         jenis: '',
+        jsa: '',
         cari: ''
     };
 
@@ -286,6 +302,37 @@
         });
     }
 
+    function getDriveThumb(url) {
+        if (!url) return '';
+        var match = String(url).match(/id=([^&]+)/);
+        if (match) return 'https://lh3.googleusercontent.com/d/' + match[1];
+        match = String(url).match(/file\/d\/([^\/]+)/);
+        if (match) return 'https://lh3.googleusercontent.com/d/' + match[1];
+        return url;
+    }
+
+    function handleFotoJsaError(img) {
+        if (!img || !img.parentNode) return;
+        var ph = document.createElement('div');
+        ph.className = 'img-placeholder';
+        ph.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:20px; height:20px; color:#64748b;"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>';
+        img.replaceWith(ph);
+    }
+
+    function renderFotoJsa(urlStr) {
+        if (!urlStr) return '<span style="color: #94a3b8;">-</span>';
+        var urls = String(urlStr).split(',').map(function(s) { return s.trim(); }).filter(function(s) { return s; });
+        if (urls.length === 0) return '<span style="color: #94a3b8;">-</span>';
+        var out = '<div style="display:flex; justify-content:center; gap:5px; flex-wrap:wrap;">';
+        urls.forEach(function(u) {
+            var safeHref = escapeHtml(u);
+            var safeThumb = escapeHtml(getDriveThumb(u));
+            out += `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" title="Lihat Foto JSA"><img src="${safeThumb}" alt="Foto JSA" class="img-thumbnail" loading="lazy" onerror="handleFotoJsaError(this)"></a>`;
+        });
+        out += '</div>';
+        return out;
+    }
+
     function renderTable(data, resetPage) {
         if (typeof resetPage === 'undefined') resetPage = false;
 
@@ -293,7 +340,7 @@
         tbody.innerHTML = '';
 
         if (data.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 36px; color: var(--ink-3);">Tidak ada data Permit to Work yang sesuai filter.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 36px; color: var(--ink-3);">Tidak ada data Permit to Work yang sesuai filter.</td></tr>';
             if (pagPtw) pagPtw.refresh();
             return;
         }
@@ -348,6 +395,9 @@
                 <td style="min-width: 170px;">
                     ${lokasiHtml}
                 </td>
+                <td style="text-align: center;">
+                    ${renderFotoJsa(row.foto_jsa)}
+                </td>
                 ${aksiHtml}
             `;
             tbody.appendChild(tr);
@@ -367,7 +417,7 @@
     }
 
     function initFilters() {
-        [document.getElementById('f_cari_nama'), document.getElementById('f_tanggal_mulai'), document.getElementById('f_tanggal_sampai'), document.getElementById('f_jenis_pekerjaan')].forEach(function(input) {
+        [document.getElementById('f_cari_nama'), document.getElementById('f_tanggal_mulai'), document.getElementById('f_tanggal_sampai'), document.getElementById('f_jenis_pekerjaan'), document.getElementById('f_status_jsa')].forEach(function(input) {
             if (!input) return;
             input.addEventListener('keypress', function(e) {
                 if (e.key === 'Enter') {
@@ -382,6 +432,7 @@
         activeFilter.start = document.getElementById('f_tanggal_mulai').value;
         activeFilter.end = document.getElementById('f_tanggal_sampai').value;
         activeFilter.jenis = (document.getElementById('f_jenis_pekerjaan').value || '').toLowerCase().trim();
+        activeFilter.jsa = (document.getElementById('f_status_jsa').value || '').toLowerCase().trim();
         activeFilter.cari = (document.getElementById('f_cari_nama').value || '').toLowerCase().trim();
 
         renderFilteredView(true);
@@ -392,6 +443,7 @@
         var start = activeFilter.start;
         var end = activeFilter.end;
         var jenisFilter = activeFilter.jenis;
+        var jsaFilter = activeFilter.jsa;
         var cari = activeFilter.cari;
         
         var filteredData = dummyData;
@@ -409,6 +461,17 @@
         if (jenisFilter !== '') {
             filteredData = filteredData.filter(function(row) {
                 return (row.jenis_pekerjaan || '').toLowerCase().includes(jenisFilter);
+            });
+        }
+        if (jsaFilter === 'ada') {
+            filteredData = filteredData.filter(function(row) {
+                var f = String(row.foto_jsa || '').trim();
+                return f !== '' && f !== '-';
+            });
+        } else if (jsaFilter === 'tidak') {
+            filteredData = filteredData.filter(function(row) {
+                var f = String(row.foto_jsa || '').trim();
+                return f === '' || f === '-';
             });
         }
         if (cari !== '') {
@@ -461,6 +524,7 @@
         document.getElementById('f_tanggal_mulai').value = '';
         document.getElementById('f_tanggal_sampai').value = '';
         document.getElementById('f_jenis_pekerjaan').value = '';
+        document.getElementById('f_status_jsa').value = '';
         document.getElementById('f_cari_nama').value = '';
         applyFilter();
     }

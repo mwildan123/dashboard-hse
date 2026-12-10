@@ -30,7 +30,7 @@
                     </div>
                 @endif
 
-                <form id="ptw-input-form" action="{{ route('permit-work.store') }}" method="POST" class="space-y-5">
+                <form id="ptw-input-form" action="{{ route('permit-work.store') }}" method="POST" enctype="multipart/form-data" class="space-y-5">
                     @csrf
 
                     <div class="grid gap-5 md:grid-cols-2">
@@ -91,6 +91,20 @@
                         <input type="text" id="lokasi" name="lokasi" value="{{ old('lokasi') }}" placeholder="contoh: Produksi - Mesin AR1 / Warehouse - Loading Bay" required class="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
                     </div>
 
+                    <div>
+                        <label for="foto_jsa" class="mb-1 block text-sm font-medium text-slate-700">Foto JSA</label>
+                        <input type="file" id="foto_jsa" name="foto_jsa" accept="image/*" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-blue-700 hover:file:bg-blue-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">
+                        <p class="mt-1 text-xs text-slate-500">Opsional. Format foto: JPG, JPEG, PNG, atau WEBP (maks. 8 MB).</p>
+                        <div id="foto-jsa-preview-wrap" class="mt-3 hidden items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                            <img id="foto-jsa-preview" src="" alt="Preview Foto JSA" class="h-16 w-16 rounded-md object-cover border border-slate-200">
+                            <div class="min-w-0 flex-1">
+                                <p id="foto-jsa-filename" class="truncate text-xs font-medium text-slate-700"></p>
+                                <p id="foto-jsa-filesize" class="text-[11px] text-slate-500"></p>
+                            </div>
+                            <button type="button" id="btn-clear-foto" class="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">Hapus</button>
+                        </div>
+                    </div>
+
                     <div class="flex items-center justify-between gap-3 pt-4">
                         <a href="{{ route('permit-work') }}#h-riwayat-ptw" class="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-slate-50 min-h-[44px] px-[18px] text-[15px] font-medium text-slate-700 transition-all hover:bg-slate-100 hover:border-slate-400">
                             Lihat Dashboard
@@ -123,6 +137,116 @@
             const submitBtn = document.getElementById('btn-submit-form');
             const spinnerIcon = document.getElementById('btn-spinner');
             const submitText = document.getElementById('btn-text');
+            const fotoInput = document.getElementById('foto_jsa');
+            const previewWrap = document.getElementById('foto-jsa-preview-wrap');
+            const previewImg = document.getElementById('foto-jsa-preview');
+            const previewName = document.getElementById('foto-jsa-filename');
+            const previewSize = document.getElementById('foto-jsa-filesize');
+            const clearFotoBtn = document.getElementById('btn-clear-foto');
+
+            function setFotoPreview(file) {
+                if (!file) {
+                    previewWrap.classList.add('hidden');
+                    previewWrap.classList.remove('flex');
+                    previewImg.src = '';
+                    return;
+                }
+                if (previewName) previewName.textContent = file.name;
+                if (previewSize) previewSize.textContent = (file.size / 1024 / 1024).toFixed(2) + ' MB';
+                const reader = new FileReader();
+                reader.onload = function(ev) {
+                    previewImg.src = ev.target.result;
+                    previewWrap.classList.remove('hidden');
+                    previewWrap.classList.add('flex');
+                };
+                reader.readAsDataURL(file);
+            }
+
+            function compressImageIfLarge(file, callback) {
+                if (!file || !file.type || !file.type.startsWith('image/') || file.size <= 900 * 1024 || typeof DataTransfer === 'undefined') {
+                    callback(file);
+                    return;
+                }
+                const img = new Image();
+                const objUrl = URL.createObjectURL(file);
+                img.onload = function() {
+                    URL.revokeObjectURL(objUrl);
+                    try {
+                        const maxDim = 1600;
+                        let w = img.naturalWidth || img.width;
+                        let h = img.naturalHeight || img.height;
+                        if (w > maxDim || h > maxDim) {
+                            if (w >= h) {
+                                h = Math.round((h * maxDim) / w);
+                                w = maxDim;
+                            } else {
+                                w = Math.round((w * maxDim) / h);
+                                h = maxDim;
+                            }
+                        }
+                        const canvas = document.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, w, h);
+                        canvas.toBlob(function(blob) {
+                            if (!blob || blob.size >= file.size) {
+                                callback(file);
+                                return;
+                            }
+                            const baseName = file.name.replace(/\.[^.]+$/, '') || 'foto_jsa';
+                            const compressed = new File([blob], baseName + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+                            callback(compressed);
+                        }, 'image/jpeg', 0.82);
+                    } catch (e) {
+                        callback(file);
+                    }
+                };
+                img.onerror = function() {
+                    URL.revokeObjectURL(objUrl);
+                    callback(file);
+                };
+                img.src = objUrl;
+            }
+
+            if (fotoInput && previewWrap && previewImg) {
+                fotoInput.addEventListener('change', function() {
+                    const file = fotoInput.files && fotoInput.files[0];
+                    if (!file) {
+                        setFotoPreview(null);
+                        return;
+                    }
+                    if (submitBtn && file.size > 900 * 1024) {
+                        submitBtn.disabled = true;
+                        submitBtn.classList.add('opacity-80', 'cursor-wait');
+                        if (submitText) submitText.textContent = 'Memproses foto...';
+                    }
+                    compressImageIfLarge(file, function(finalFile) {
+                        if (finalFile !== file) {
+                            try {
+                                const dt = new DataTransfer();
+                                dt.items.add(finalFile);
+                                fotoInput.files = dt.files;
+                            } catch (e) {}
+                        }
+                        if (submitBtn && submitBtn.dataset.submitting !== '1') {
+                            submitBtn.disabled = false;
+                            submitBtn.classList.remove('opacity-80', 'cursor-wait');
+                            if (submitText) submitText.textContent = 'Simpan';
+                        }
+                        setFotoPreview(finalFile);
+                    });
+                });
+            }
+
+            if (clearFotoBtn && fotoInput && previewWrap && previewImg) {
+                clearFotoBtn.addEventListener('click', function() {
+                    fotoInput.value = '';
+                    previewImg.src = '';
+                    previewWrap.classList.add('hidden');
+                    previewWrap.classList.remove('flex');
+                });
+            }
 
             function resetSubmitState() {
                 if (!submitBtn) return;

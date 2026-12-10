@@ -16,6 +16,13 @@ RUN apt-get update && apt-get install -y \
 # Aktifkan modul rewrite Apache untuk routing Laravel (.htaccess)
 RUN a2enmod rewrite
 
+# Naikkan batas upload PHP agar foto kamera HP tidak ditolak sebelum validasi Laravel
+RUN { \
+        echo 'upload_max_filesize = 16M'; \
+        echo 'post_max_size = 20M'; \
+        echo 'memory_limit = 256M'; \
+    } > /usr/local/etc/php/conf.d/uploads.ini
+
 # Arahkan DocumentRoot Apache ke folder public Laravel
 ENV APACHE_DOCUMENT_ROOT /var/www/html/public
 RUN sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf

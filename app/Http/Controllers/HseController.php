@@ -2597,28 +2597,33 @@ class HseController extends Controller
         return $deleted;
     }
 
-    private function postToAppsScript(string $appsScriptUrl, array $payload, array $acceptedStatuses, string $logLabel): bool
+    private function postToAppsScriptJson(string $appsScriptUrl, array $payload, array $acceptedStatuses, string $logLabel, int $timeoutSeconds = 20): ?array
     {
         if ($appsScriptUrl === '') {
-            return false;
+            return null;
         }
 
         try {
-            $response = \Illuminate\Support\Facades\Http::timeout(12)
+            $response = \Illuminate\Support\Facades\Http::timeout($timeoutSeconds)
                 ->withOptions(['verify' => false, 'allow_redirects' => true])
                 ->post($appsScriptUrl, $payload);
 
             if ($response->successful()) {
                 $json = $response->json();
                 if (is_array($json) && in_array($json['status'] ?? '', $acceptedStatuses, true)) {
-                    return true;
+                    return $json;
                 }
             }
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning($logLabel . ' failed: ' . $e->getMessage());
         }
 
-        return false;
+        return null;
+    }
+
+    private function postToAppsScript(string $appsScriptUrl, array $payload, array $acceptedStatuses, string $logLabel, int $timeoutSeconds = 12): bool
+    {
+        return $this->postToAppsScriptJson($appsScriptUrl, $payload, $acceptedStatuses, $logLabel, $timeoutSeconds) !== null;
     }
 
     private function getPermitEntryAppsScriptUrl(): string
@@ -3033,9 +3038,11 @@ class HseController extends Controller
             return strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/', '_', $h), '_'));
         }, $headers);
 
+        $colIdIdx = (isset($normHeaders[8]) && $normHeaders[8] === 'foto_jsa') ? 9 : 8;
+
         $records = [];
         while (($row = fgetcsv($stream)) !== false) {
-            $rawColId = $tagAsForm ? trim((string) ($row[8] ?? '')) : '';
+            $rawColId = $tagAsForm ? trim((string) ($row[$colIdIdx] ?? '')) : '';
             if (count($row) < count($normHeaders)) {
                 $row = array_pad($row, count($normHeaders), '');
             }
@@ -3103,9 +3110,10 @@ class HseController extends Controller
             $lokasi = implode(' - ', $lokasiParts);
             $waktu = trim($dataRow['waktu_pelaksanaan_aktivitas_contoh_08_00'] ?? ($dataRow['waktu'] ?? ''));
             $jumlahPekerja = trim($dataRow['berapa_orang_pekerja_yang_akan_terlibat'] ?? ($dataRow['jumlah_yang_bekerja'] ?? ($dataRow['jumlah_pekerja'] ?? '')));
+            $fotoJsa = trim((string) ($dataRow['foto_jsa'] ?? ''));
 
             $rowId = $tagAsForm
-                ? ($rawColId !== '' ? $rawColId : trim((string) ($dataRow['id'] ?? '')))
+                ? ($rawColId !== '' ? $rawColId : trim((string) ($dataRow['column_1'] ?? ($dataRow['id'] ?? ''))))
                 : trim((string) ($dataRow['id'] ?? (string) (count($records) + 1)));
 
             if ($tagAsForm && $rowId === '') {
@@ -3123,6 +3131,7 @@ class HseController extends Controller
                 'lokasi' => $lokasi,
                 'waktu' => $waktu,
                 'jumlah_pekerja' => $jumlahPekerja,
+                'foto_jsa' => $fotoJsa,
                 'status' => 'Aktif',
             ];
 
@@ -3175,9 +3184,9 @@ class HseController extends Controller
         return $this->getPermitWorkInputCache(true) ?? [];
     }
 
-    private function syncPermitWorkRowToGoogleSheet(array $row): bool
+    private function syncPermitWorkRowToGoogleSheet(array &$row, ?array $photoUpload = null): bool
     {
-        $sent = $this->postToAppsScript($this->getPermitWorkAppsScriptUrl(), [
+        $payload = [
             'action' => 'append',
             'id' => $row['id'] ?? '',
             'tanggal' => $row['tanggal'] ?? '',
@@ -3188,8 +3197,25 @@ class HseController extends Controller
             'jenis_pekerjaan' => $row['jenis_pekerjaan'] ?? 'General Safety',
             'deskripsi' => $row['deskripsi'] ?? '-',
             'lokasi' => $row['lokasi'] ?? '-',
-        ], ['ok'], 'Apps Script PTW append');
-        if ($sent) {
+            'foto_jsa' => $row['foto_jsa'] ?? '',
+        ];
+        if ($photoUpload !== null) {
+            $payload['foto_base64'] = $photoUpload['base64'] ?? '';
+            $payload['foto_name'] = $photoUpload['name'] ?? 'foto_jsa.jpg';
+            $payload['foto_mime'] = $photoUpload['mime'] ?? 'image/jpeg';
+        }
+
+        $json = $this->postToAppsScriptJson(
+            $this->getPermitWorkAppsScriptUrl(),
+            $payload,
+            ['ok'],
+            'Apps Script PTW append',
+            $photoUpload !== null ? 30 : 12
+        );
+        if ($json !== null) {
+            if (! empty($json['foto_url']) && is_string($json['foto_url'])) {
+                $row['foto_jsa'] = trim($json['foto_url']);
+            }
             return true;
         }
 
@@ -3211,7 +3237,7 @@ class HseController extends Controller
                 }
 
                 $spreadsheet->sheet($sheetName)
-                    ->range('A' . $targetRow . ':I' . $targetRow)
+                    ->range('A' . $targetRow . ':J' . $targetRow)
                     ->update([[
                         $row['tanggal'] ?? '',
                         $row['nama'] ?? '',
@@ -3221,6 +3247,7 @@ class HseController extends Controller
                         $row['jenis_pekerjaan'] ?? 'General Safety',
                         $row['deskripsi'] ?? '-',
                         $row['lokasi'] ?? '-',
+                        $row['foto_jsa'] ?? '',
                         $row['id'] ?? '',
                     ]]);
 
@@ -3241,6 +3268,7 @@ class HseController extends Controller
             'tanggal' => $rowContext['tanggal'] ?? '',
             'nama' => $rowContext['nama'] ?? '',
             'deskripsi' => $rowContext['deskripsi'] ?? '',
+            'foto_jsa' => $rowContext['foto_jsa'] ?? '',
         ], ['ok', 'deleted', 'not_found'], 'Apps Script PTW delete');
         if ($sent) {
             return true;
@@ -3256,7 +3284,7 @@ class HseController extends Controller
                 $rows = $spreadsheet->sheet($sheetName)->get()->toArray();
 
                 for ($i = 1; $i < count($rows); $i++) {
-                    $rowId = trim((string) ($rows[$i][8] ?? ''));
+                    $rowId = trim((string) ($rows[$i][9] ?? ($rows[$i][8] ?? '')));
                     $matchById = $rowId !== '' && $rowId === $id;
                     $matchByContent = $rowContext !== null
                         && trim((string) ($rows[$i][1] ?? '')) === trim((string) ($rowContext['nama'] ?? ''))
@@ -3264,7 +3292,7 @@ class HseController extends Controller
 
                     if ($matchById || $matchByContent) {
                         $rowNum = $i + 1;
-                        $spreadsheet->sheet($sheetName)->range('A' . $rowNum . ':I' . $rowNum)->update([['', '', '', '', '', '', '', '', '']]);
+                        $spreadsheet->sheet($sheetName)->range('A' . $rowNum . ':J' . $rowNum)->update([['', '', '', '', '', '', '', '', '', '']]);
                         return true;
                     }
                 }
@@ -3449,6 +3477,7 @@ class HseController extends Controller
             'area_spesifik' => ['nullable', 'string', 'max:255'],
             'deskripsi' => ['required', 'string', 'max:1000'],
             'jenis_pekerjaan' => ['required', 'in:General Safety,Working at Height,Hot Work,Confined Space,Flammable Chamber Test,Working Alone'],
+            'foto_jsa' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192'],
         ]);
 
         $lokasi = trim((string) ($validated['lokasi'] ?? ''));
@@ -3459,8 +3488,36 @@ class HseController extends Controller
             ]));
         }
 
+        $rowId = (string) (int) (microtime(true) * 1000);
+        $photoUpload = null;
+        $localPhotoPath = null;
+        $fotoJsaUrl = '';
+
+        if ($request->hasFile('foto_jsa') && $request->file('foto_jsa')->isValid()) {
+            $uploaded = $request->file('foto_jsa');
+            $rawBytes = @file_get_contents($uploaded->getRealPath());
+            $ext = strtolower($uploaded->getClientOriginalExtension() ?: 'jpg');
+            if ($rawBytes !== false && $rawBytes !== '') {
+                $photoUpload = [
+                    'base64' => base64_encode($rawBytes),
+                    'name' => 'JSA_' . $rowId . '.' . $ext,
+                    'mime' => $uploaded->getMimeType() ?: 'image/jpeg',
+                ];
+            }
+
+            $uploadDir = public_path('uploads/jsa');
+            if (! is_dir($uploadDir)) {
+                @mkdir($uploadDir, 0775, true);
+            }
+            $localFileName = 'jsa_' . $rowId . '.' . $ext;
+            if (@file_put_contents($uploadDir . DIRECTORY_SEPARATOR . $localFileName, $rawBytes !== false ? $rawBytes : '') !== false) {
+                $localPhotoPath = $uploadDir . DIRECTORY_SEPARATOR . $localFileName;
+                $fotoJsaUrl = '/uploads/jsa/' . $localFileName;
+            }
+        }
+
         $row = [
-            'id' => (string) (int) (microtime(true) * 1000),
+            'id' => $rowId,
             'tanggal' => trim((string) $validated['tanggal']),
             'nama' => trim((string) $validated['nama']),
             'instansi' => trim((string) $validated['instansi']) ?: '-',
@@ -3470,8 +3527,16 @@ class HseController extends Controller
             'lokasi' => $lokasi !== '' ? $lokasi : '-',
             'waktu' => trim((string) ($validated['waktu'] ?? '')),
             'jumlah_pekerja' => trim((string) ($validated['jumlah_pekerja'] ?? '')) ?: '-',
+            'foto_jsa' => $fotoJsaUrl,
             'status' => 'Aktif',
         ];
+
+        $syncedToSheet = $this->syncPermitWorkRowToGoogleSheet($row, $photoUpload);
+
+        // Hapus file lokal sementara jika foto berhasil tersimpan permanen di Google Drive
+        if ($localPhotoPath !== null && str_contains((string) ($row['foto_jsa'] ?? ''), 'drive.google.com') && file_exists($localPhotoPath)) {
+            @unlink($localPhotoPath);
+        }
 
         $file = $this->permitWorkInputsFile();
         $dir = dirname($file);
@@ -3490,7 +3555,6 @@ class HseController extends Controller
         array_unshift($cachedSheet, $cachedRow);
         $this->setPermitWorkInputCache($cachedSheet);
 
-        $syncedToSheet = $this->syncPermitWorkRowToGoogleSheet($row);
         $msg = $syncedToSheet
             ? 'Data Permit to Work berhasil disimpan & langsung masuk ke Google Sheet!'
             : 'Data Permit to Work tersimpan di dashboard! (Koneksi tulis ke Google Sheet menunggu Apps Script PTW terpasang).';
@@ -3522,6 +3586,14 @@ class HseController extends Controller
         if (is_array($cachedSheet)) {
             $filteredSheet = array_values(array_filter($cachedSheet, fn ($item) => (string) ($item['id'] ?? '') !== $id && (string) ($item['_delete_key'] ?? '') !== $id));
             $this->setPermitWorkInputCache($filteredSheet);
+        }
+
+        $localFoto = (string) ($rowContext['foto_jsa'] ?? '');
+        if ($localFoto !== '' && str_starts_with($localFoto, '/uploads/jsa/')) {
+            $candidate = public_path(ltrim($localFoto, '/'));
+            if (file_exists($candidate)) {
+                @unlink($candidate);
+            }
         }
 
         $this->deletePermitWorkRowFromGoogleSheet($id, $rowContext);

@@ -30,9 +30,15 @@
     {{-- ============ FILTER, STAT CARDS & GRAFIK TREN ============ --}}
     <section class="panel" id="dashboard-utama" aria-labelledby="h-dashboard-utama">
         <div class="panel-head" style="display: flex; flex-direction: column; gap: 16px;">
-            <div>
-                <h2 id="h-dashboard-utama">Ringkasan & Tren Konsumsi</h2>
-                <p>Filter data, ringkasan statistik, dan tren konsumsi harian.</p>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <div>
+                    <h2 id="h-dashboard-utama">Ringkasan & Tren Konsumsi</h2>
+                    <p>Filter data, ringkasan statistik, dan tren konsumsi harian.</p>
+                </div>
+                <a href="https://forms.gle/YCAUVozHfszvSfSm6" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration: none;" title="Buka Google Form Pencatatan Panel Utama & Office">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                    <span>Input Data</span>
+                </a>
             </div>
             
             <div class="filter-bar" data-filter-scope="kwh">
